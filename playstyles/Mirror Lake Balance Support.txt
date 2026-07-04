@@ -1,0 +1,9 @@
+# Mirror Lake duo farming support profile for p1 Balance (level 132).
+# Tri Blade is treated as Elemental Blade and targets the sole ally, expected to be p2 Storm.
+# Enhanced and regular effects use base/enchantment template IDs for stacking.
+# Feints Tse-Tse first in fight 1. In the Elephant fight, Dragonspear opens turn 1 and
+# Potent Feint/Feint targets the shielded Elephant from turn 2 onward.
+# Clash is never used for the Elephant cheat shield because attacking makes that shield return.
+# deimos_profile: Mirror Lake Balance Support
+
+pass

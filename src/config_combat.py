@@ -9,6 +9,37 @@ from wizwalker.extensions.wizsprinter.combat_backends.config_backend import get_
 from wizwalker.extensions.wizsprinter import SprintyCombat
 from typing import List, Dict, Tuple, Any, Optional, Set
 from loguru import logger
+from src.mirror_lake_combat import (
+    MIRROR_LAKE_BALANCE_PROFILE_NAME,
+    MIRROR_LAKE_DUO_PROFILE_NAME,
+    MIRROR_LAKE_STORM_PROFILE_NAME,
+    MirrorLakeBalanceSupportCombatProvider,
+    MirrorLakeRoundCoordinator,
+    MirrorLakeStormHitterCombatProvider,
+)
+from src.storm_death_duo_combat import (
+    DEATH_LIFE_QUESTING_DEATH_PROFILE_NAME,
+    DEATH_LIFE_QUESTING_LIFE_PROFILE_NAME,
+    DEATH_LIFE_QUESTING_STORM_CARRY_PROFILE_NAME,
+    DEATH_LIFE_QUESTING_STORM_PROFILE_NAME,
+    DEATH_QUESTING_DEATH_PROFILE_NAME,
+    DEATH_QUESTING_STORM_CARRY_PROFILE_NAME,
+    DEATH_QUESTING_STORM_PROFILE_NAME,
+    STORM_DEATH_DEATH_PROFILE_NAME,
+    STORM_DEATH_DUO_PROFILE_NAME,
+    STORM_DEATH_STORM_PROFILE_NAME,
+    StormDeathDuoDeathSupportCombatProvider,
+    StormDeathDuoRoundCoordinator,
+    StormDeathDuoStormHitterCombatProvider,
+)
+from src.waterworks_combat import (
+    WATERWORKS_DEATH_PROFILE_NAME,
+    WATERWORKS_DUO_PROFILE_NAME,
+    WATERWORKS_STORM_PROFILE_NAME,
+    WaterworksDeathSupportCombatProvider,
+    WaterworksRoundCoordinator,
+    WaterworksStormHitterCombatProvider,
+)
 # from wizwalker.client import Client
 
 import re
@@ -97,6 +128,22 @@ def parse_combat_profile_options(config_data: str) -> Dict[str, Any]:
     '''
     profile_options: Dict[str, Any] = {}
 
+    if config_data.strip().casefold() == MIRROR_LAKE_DUO_PROFILE_NAME.casefold():
+        profile_options["deimos_profile"] = MIRROR_LAKE_DUO_PROFILE_NAME
+        return profile_options
+    if config_data.strip().casefold() == WATERWORKS_DUO_PROFILE_NAME.casefold():
+        profile_options["deimos_profile"] = WATERWORKS_DUO_PROFILE_NAME
+        return profile_options
+    if config_data.strip().casefold() == STORM_DEATH_DUO_PROFILE_NAME.casefold():
+        profile_options["deimos_profile"] = STORM_DEATH_DUO_PROFILE_NAME
+        return profile_options
+    if config_data.strip().casefold() == DEATH_QUESTING_STORM_CARRY_PROFILE_NAME.casefold():
+        profile_options["deimos_profile"] = DEATH_QUESTING_STORM_CARRY_PROFILE_NAME
+        return profile_options
+    if config_data.strip().casefold() == DEATH_LIFE_QUESTING_STORM_CARRY_PROFILE_NAME.casefold():
+        profile_options["deimos_profile"] = DEATH_LIFE_QUESTING_STORM_CARRY_PROFILE_NAME
+        return profile_options
+
     for line in config_data.splitlines():
         option_match = _profile_option_pattern.match(line)
         if option_match is None:
@@ -115,6 +162,8 @@ def parse_combat_profile_options(config_data: str) -> Dict[str, Any]:
                 profile_options["health_wisp_threshold"] = threshold
         elif key == "collect_object_fallback_enabled":
             profile_options["collect_object_fallback_enabled"] = _parse_bool_option(value)
+        elif key in {"collect_object_blind_scan_enabled", "collect_object_direct_teleport_enabled"}:
+            profile_options[key] = _parse_bool_option(value)
         elif key in {"collect_object_scan_radius", "collect_object_scan_timeout_seconds", "collect_object_scan_step_size"}:
             number_value = _parse_float_option(value)
             if number_value is not None and number_value > 0:
@@ -125,6 +174,50 @@ def parse_combat_profile_options(config_data: str) -> Dict[str, Any]:
                 profile_options[key] = number_value
         elif key == "collect_object_interact_key":
             profile_options["collect_object_interact_key"] = value.strip().upper()
+        elif key in {
+            "mirror_lake_heal_between_fights",
+            "mirror_lake_savannah_health_fallback_enabled",
+            "mirror_lake_use_potion_fallback",
+            "mirror_lake_stop_if_low_health_no_heal",
+        }:
+            profile_options[key] = _parse_bool_option(value)
+        elif key in {
+            "waterworks_death_skip_minor_mobs",
+            "waterworks_heal_between_major_fights",
+            "waterworks_use_potion_fallback",
+            "waterworks_stop_if_low_health_no_heal",
+            "waterworks_mana_recovery_enabled",
+            "storm_death_assume_storm_crit",
+            "storm_death_use_same_turn_support_if_resolves_first",
+            "storm_death_allow_nonlethal_progress_aoe",
+        }:
+            profile_options[key] = _parse_bool_option(value)
+        elif key in {
+            "mirror_lake_health_threshold",
+            "mirror_lake_health_scan_timeout_seconds",
+            "mirror_lake_health_scan_radius",
+            "mirror_lake_potion_health_threshold",
+            "mirror_lake_savannah_health_timeout_seconds",
+        }:
+            number_value = _parse_float_option(value)
+            if number_value is not None and number_value > 0:
+                if key in {"mirror_lake_health_threshold", "mirror_lake_potion_health_threshold"} and number_value > 1:
+                    number_value /= 100.0
+                profile_options[key] = number_value
+        elif key in {
+            "waterworks_health_threshold",
+            "waterworks_mana_threshold",
+            "waterworks_recovery_timeout_seconds",
+            "waterworks_wisp_scan_radius",
+            "waterworks_combat_timeout_seconds",
+            "storm_death_max_setup_rounds",
+            "storm_death_min_aoe_round",
+        }:
+            number_value = _parse_float_option(value)
+            if number_value is not None and number_value > 0:
+                if key in {"waterworks_health_threshold", "waterworks_mana_threshold"} and number_value > 1:
+                    number_value /= 100.0
+                profile_options[key] = number_value
 
     return profile_options
 
@@ -136,11 +229,46 @@ def apply_combat_profile_options(client: Client, config_data: str):
     client.scan_nearby_side_quests = bool(profile_options.get("scan_nearby_side_quests", False))
     client.health_wisp_threshold = profile_options.get("health_wisp_threshold")
     client.collect_object_fallback_enabled = bool(profile_options.get("collect_object_fallback_enabled", False))
+    client.collect_object_blind_scan_enabled = bool(profile_options.get("collect_object_blind_scan_enabled", False))
+    client.collect_object_direct_teleport_enabled = bool(profile_options.get("collect_object_direct_teleport_enabled", False))
     client.collect_object_scan_radius = profile_options.get("collect_object_scan_radius")
     client.collect_object_scan_timeout_seconds = profile_options.get("collect_object_scan_timeout_seconds")
     client.collect_object_interact_key = profile_options.get("collect_object_interact_key", "X")
     client.collect_object_max_failed_attempts = profile_options.get("collect_object_max_failed_attempts")
     client.collect_object_scan_step_size = profile_options.get("collect_object_scan_step_size")
+    client.mirror_lake_heal_between_fights = profile_options.get("mirror_lake_heal_between_fights", True)
+    client.mirror_lake_health_threshold = profile_options.get("mirror_lake_health_threshold", 0.90)
+    client.mirror_lake_health_scan_timeout_seconds = profile_options.get("mirror_lake_health_scan_timeout_seconds", 4.0)
+    client.mirror_lake_health_scan_radius = profile_options.get("mirror_lake_health_scan_radius", 1800.0)
+    client.mirror_lake_savannah_health_fallback_enabled = profile_options.get("mirror_lake_savannah_health_fallback_enabled", True)
+    client.mirror_lake_savannah_health_timeout_seconds = profile_options.get("mirror_lake_savannah_health_timeout_seconds", 35.0)
+    client.mirror_lake_use_potion_fallback = profile_options.get("mirror_lake_use_potion_fallback", True)
+    client.mirror_lake_potion_health_threshold = profile_options.get(
+        "mirror_lake_potion_health_threshold",
+        client.mirror_lake_health_threshold,
+    )
+    client.mirror_lake_stop_if_low_health_no_heal = profile_options.get("mirror_lake_stop_if_low_health_no_heal", True)
+    client.waterworks_death_skip_minor_mobs = profile_options.get("waterworks_death_skip_minor_mobs", False)
+    client.waterworks_heal_between_major_fights = profile_options.get("waterworks_heal_between_major_fights", True)
+    client.waterworks_health_threshold = profile_options.get("waterworks_health_threshold", 0.80)
+    client.waterworks_mana_recovery_enabled = profile_options.get("waterworks_mana_recovery_enabled", True)
+    client.waterworks_mana_threshold = profile_options.get("waterworks_mana_threshold", 0.20)
+    client.waterworks_recovery_timeout_seconds = profile_options.get("waterworks_recovery_timeout_seconds", 5.0)
+    client.waterworks_wisp_scan_radius = profile_options.get("waterworks_wisp_scan_radius", 1800.0)
+    client.waterworks_combat_timeout_seconds = profile_options.get("waterworks_combat_timeout_seconds", 600.0)
+    client.waterworks_use_potion_fallback = profile_options.get("waterworks_use_potion_fallback", True)
+    client.waterworks_stop_if_low_health_no_heal = profile_options.get("waterworks_stop_if_low_health_no_heal", False)
+    client.storm_death_assume_storm_crit = profile_options.get("storm_death_assume_storm_crit", True)
+    client.storm_death_use_same_turn_support_if_resolves_first = profile_options.get(
+        "storm_death_use_same_turn_support_if_resolves_first",
+        True,
+    )
+    client.storm_death_max_setup_rounds = profile_options.get("storm_death_max_setup_rounds", 3)
+    client.storm_death_min_aoe_round = profile_options.get("storm_death_min_aoe_round", 1)
+    client.storm_death_allow_nonlethal_progress_aoe = profile_options.get(
+        "storm_death_allow_nonlethal_progress_aoe",
+        True,
+    )
 
 
 def is_myth_level_12_questing_profile(client: Client) -> bool:
@@ -153,6 +281,50 @@ def is_myth_level_15_questing_profile(client: Client) -> bool:
 
 def is_storm_level_130_rusher_profile(client: Client) -> bool:
     return getattr(client, "combat_profile_name", "").strip().casefold() == STORM_LEVEL_130_RUSHER_PROFILE_NAME.casefold()
+
+
+def is_mirror_lake_balance_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == MIRROR_LAKE_BALANCE_PROFILE_NAME.casefold()
+
+
+def is_mirror_lake_storm_hitter_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == MIRROR_LAKE_STORM_PROFILE_NAME.casefold()
+
+
+def is_waterworks_death_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == WATERWORKS_DEATH_PROFILE_NAME.casefold()
+
+
+def is_waterworks_storm_hitter_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == WATERWORKS_STORM_PROFILE_NAME.casefold()
+
+
+def is_storm_death_death_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == STORM_DEATH_DEATH_PROFILE_NAME.casefold()
+
+
+def is_storm_death_storm_hitter_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == STORM_DEATH_STORM_PROFILE_NAME.casefold()
+
+
+def is_death_questing_death_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == DEATH_QUESTING_DEATH_PROFILE_NAME.casefold()
+
+
+def is_death_questing_storm_hitter_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == DEATH_QUESTING_STORM_PROFILE_NAME.casefold()
+
+
+def is_death_life_questing_death_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == DEATH_LIFE_QUESTING_DEATH_PROFILE_NAME.casefold()
+
+
+def is_death_life_questing_storm_hitter_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == DEATH_LIFE_QUESTING_STORM_PROFILE_NAME.casefold()
+
+
+def is_death_life_questing_life_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == DEATH_LIFE_QUESTING_LIFE_PROFILE_NAME.casefold()
 
 
 class StrCombatConfigProvider(CombatConfigProvider):
@@ -1462,7 +1634,91 @@ class StormLevel130RusherCombatProvider(MythLevel15QuestingCombatProvider):
         return PriorityLine(actions)
 
 
-def combat_config_provider_for_client(client: Client) -> BaseCombatBackend:
+def combat_config_provider_for_client(
+    client: Client,
+    mirror_lake_coordinator: Optional[MirrorLakeRoundCoordinator] = None,
+    waterworks_coordinator: Optional[WaterworksRoundCoordinator] = None,
+    storm_death_coordinator: Optional[StormDeathDuoRoundCoordinator] = None,
+) -> BaseCombatBackend:
+    if getattr(client, "combat_profile_name", "").strip().casefold() == MIRROR_LAKE_DUO_PROFILE_NAME.casefold():
+        if client.title.casefold() == "p1":
+            return MirrorLakeBalanceSupportCombatProvider(coordinator=mirror_lake_coordinator)
+        if client.title.casefold() == "p2":
+            return MirrorLakeStormHitterCombatProvider(coordinator=mirror_lake_coordinator)
+        logger.warning(f"Mirror Lake Duo Farm has no role for client {client.title}; using pass-only combat.")
+        return StrCombatConfigProvider("pass")
+
+    if is_mirror_lake_balance_support_profile(client):
+        return MirrorLakeBalanceSupportCombatProvider()
+
+    if is_mirror_lake_storm_hitter_profile(client):
+        return MirrorLakeStormHitterCombatProvider()
+
+    if getattr(client, "combat_profile_name", "").strip().casefold() == WATERWORKS_DUO_PROFILE_NAME.casefold():
+        if client.title.casefold() == "p1":
+            return WaterworksStormHitterCombatProvider(coordinator=waterworks_coordinator)
+        if client.title.casefold() == "p2":
+            return WaterworksDeathSupportCombatProvider(coordinator=waterworks_coordinator)
+        logger.warning(f"Waterworks Duo Farm has no role for client {client.title}; using pass-only combat.")
+        return StrCombatConfigProvider("pass")
+
+    if getattr(client, "combat_profile_name", "").strip().casefold() == STORM_DEATH_DUO_PROFILE_NAME.casefold():
+        if client.title.casefold() == "p1":
+            return StormDeathDuoStormHitterCombatProvider(coordinator=storm_death_coordinator)
+        if client.title.casefold() == "p2":
+            return StormDeathDuoDeathSupportCombatProvider(coordinator=storm_death_coordinator)
+        logger.warning(f"Storm Death Duo Combat has no role for client {client.title}; using pass-only combat.")
+        return StrCombatConfigProvider("pass")
+
+    if getattr(client, "combat_profile_name", "").strip().casefold() == DEATH_QUESTING_STORM_CARRY_PROFILE_NAME.casefold():
+        if client.title.casefold() == "p1":
+            return StormDeathDuoDeathSupportCombatProvider(coordinator=storm_death_coordinator)
+        if client.title.casefold() == "p2":
+            return StormDeathDuoStormHitterCombatProvider(coordinator=storm_death_coordinator)
+        logger.warning(
+            f"Death Questing Storm Carry Combat has no role for client {client.title}; using pass-only combat."
+        )
+        return StrCombatConfigProvider("pass")
+
+    if getattr(client, "combat_profile_name", "").strip().casefold() == DEATH_LIFE_QUESTING_STORM_CARRY_PROFILE_NAME.casefold():
+        if client.title.casefold() == "p1":
+            return StormDeathDuoDeathSupportCombatProvider(coordinator=storm_death_coordinator)
+        if client.title.casefold() == "p2":
+            return StormDeathDuoStormHitterCombatProvider(coordinator=storm_death_coordinator)
+        if client.title.casefold() == "p3":
+            return StormDeathDuoDeathSupportCombatProvider(coordinator=storm_death_coordinator)
+        logger.warning(
+            f"Death Life Questing Storm Carry Combat has no role for client {client.title}; using pass-only combat."
+        )
+        return StrCombatConfigProvider("pass")
+
+    if is_waterworks_storm_hitter_profile(client):
+        return WaterworksStormHitterCombatProvider(coordinator=waterworks_coordinator)
+
+    if is_waterworks_death_support_profile(client):
+        return WaterworksDeathSupportCombatProvider(coordinator=waterworks_coordinator)
+
+    if is_storm_death_storm_hitter_profile(client):
+        return StormDeathDuoStormHitterCombatProvider(coordinator=storm_death_coordinator)
+
+    if is_storm_death_death_support_profile(client):
+        return StormDeathDuoDeathSupportCombatProvider(coordinator=storm_death_coordinator)
+
+    if is_death_questing_death_support_profile(client):
+        return StormDeathDuoDeathSupportCombatProvider(coordinator=storm_death_coordinator)
+
+    if is_death_questing_storm_hitter_profile(client):
+        return StormDeathDuoStormHitterCombatProvider(coordinator=storm_death_coordinator)
+
+    if is_death_life_questing_death_support_profile(client):
+        return StormDeathDuoDeathSupportCombatProvider(coordinator=storm_death_coordinator)
+
+    if is_death_life_questing_storm_hitter_profile(client):
+        return StormDeathDuoStormHitterCombatProvider(coordinator=storm_death_coordinator)
+
+    if is_death_life_questing_life_support_profile(client):
+        return StormDeathDuoDeathSupportCombatProvider(coordinator=storm_death_coordinator)
+
     if is_storm_level_130_rusher_profile(client):
         return StormLevel130RusherCombatProvider(client.combat_config)
 

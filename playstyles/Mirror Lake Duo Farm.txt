@@ -1,0 +1,29 @@
+# Combined two-client Mirror Lake combat setup.
+# p1 must be the level 132 Balance support wizard.
+# p2 must be the level 146 Storm hitter wizard.
+
+### p1
+# deimos_profile: Mirror Lake Balance Support
+# mirror_lake_heal_between_fights: true
+# mirror_lake_health_threshold: 0.90
+# mirror_lake_health_scan_timeout_seconds: 4
+# mirror_lake_health_scan_radius: 1800
+# mirror_lake_savannah_health_fallback_enabled: true
+# mirror_lake_savannah_health_timeout_seconds: 35
+# mirror_lake_use_potion_fallback: true
+# mirror_lake_potion_health_threshold: 0.90
+# mirror_lake_stop_if_low_health_no_heal: true
+pass
+
+### p2
+# deimos_profile: Mirror Lake Storm Hitter
+# mirror_lake_heal_between_fights: true
+# mirror_lake_health_threshold: 0.90
+# mirror_lake_health_scan_timeout_seconds: 4
+# mirror_lake_health_scan_radius: 1800
+# mirror_lake_savannah_health_fallback_enabled: true
+# mirror_lake_savannah_health_timeout_seconds: 35
+# mirror_lake_use_potion_fallback: true
+# mirror_lake_potion_health_threshold: 0.90
+# mirror_lake_stop_if_low_health_no_heal: true
+pass

@@ -1,0 +1,41 @@
+# Combined two-client Waterworks combat setup.
+# p1 must be the Storm hitter/route leader.
+# p2 must be the level 60 Death support wizard.
+# The dedicated Waterworks bot supplies fight identity for Luska/Sylster cheat handling.
+# Combat uses the isolated Storm Death Duo backend: Storm kills, Death supports.
+
+### p1
+# deimos_profile: Waterworks Storm Hitter
+# waterworks_death_skip_minor_mobs: false
+# waterworks_heal_between_major_fights: true
+# waterworks_health_threshold: 0.80
+# waterworks_mana_recovery_enabled: true
+# waterworks_mana_threshold: 0.20
+# waterworks_recovery_timeout_seconds: 5
+# waterworks_wisp_scan_radius: 1800
+# waterworks_combat_timeout_seconds: 600
+# waterworks_use_potion_fallback: true
+# waterworks_stop_if_low_health_no_heal: false
+# storm_death_assume_storm_crit: true
+# storm_death_use_same_turn_support_if_resolves_first: true
+# storm_death_max_setup_rounds: 3
+# storm_death_allow_nonlethal_progress_aoe: true
+pass
+
+### p2
+# deimos_profile: Waterworks Death Support
+# waterworks_death_skip_minor_mobs: false
+# waterworks_heal_between_major_fights: true
+# waterworks_health_threshold: 0.80
+# waterworks_mana_recovery_enabled: true
+# waterworks_mana_threshold: 0.20
+# waterworks_recovery_timeout_seconds: 5
+# waterworks_wisp_scan_radius: 1800
+# waterworks_combat_timeout_seconds: 600
+# waterworks_use_potion_fallback: true
+# waterworks_stop_if_low_health_no_heal: false
+# storm_death_assume_storm_crit: true
+# storm_death_use_same_turn_support_if_resolves_first: true
+# storm_death_max_setup_rounds: 3
+# storm_death_allow_nonlethal_progress_aoe: true
+pass

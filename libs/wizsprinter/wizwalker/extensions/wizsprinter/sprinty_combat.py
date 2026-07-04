@@ -1571,6 +1571,22 @@ class SprintyCombat(CombatHandler):
             if single == "pass":
                 await self.pass_button()
                 return True
+            if single == "discard":
+                target = await self.try_get_config_target(move_config.target)
+                discard_targets = target if isinstance(target, list) else [target]
+                discarded = False
+                for discard_target in discard_targets:
+                    combat_card = await self.try_get_spell(discard_target, castable=False)
+                    if combat_card is None:
+                        continue
+                    await self.disc_on_target(combat_card)
+                    await asyncio.sleep(self.config.cast_time * 2)
+                    discarded = True
+                _dbg(
+                    f"[MT-DBG] standalone discard handled before card effect inspection; "
+                    f"target={target}, discarded={discarded}"
+                )
+                return discarded
             candidates = [single]
 
         target = await self.try_get_config_target(move_config.target)
@@ -1641,21 +1657,6 @@ class SprintyCombat(CombatHandler):
                 await card.cast(target)
                 await asyncio.sleep(self.config.cast_time*2)
                 return (True, True)
-            return True
-
-        if cur_card == "discard":
-            if type(target) is list:
-                for card in target:
-                    combat_card = await self.try_get_spell(card, castable=False)
-                    if combat_card is not None:
-                        await self.disc_on_target(combat_card)
-                        await asyncio.sleep(self.config.cast_time*2)
-            else:
-                combat_card = await self.try_get_spell(target, castable=False)
-                if combat_card is not None:
-                    await self.disc_on_target(combat_card)
-                    await asyncio.sleep(self.config.cast_time*2)
-            #discard_card = await self.try_get_spell(target, castable=False)
             return True
 
         fused = ""

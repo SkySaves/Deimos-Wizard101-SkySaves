@@ -1233,6 +1233,20 @@ class Parser:
                     if nav_mode:
                         result.data.insert(1, TeleportKind.nav)
                 self.end_line()
+            case TokenKind.command_duofight:
+                result.kind = CommandKind.duofight
+                self.i += 1
+                if self.tokens[self.i].kind == TokenKind.string:
+                    result.data = [StringExpression(self.expect_consume(TokenKind.string).value)]
+                elif self.tokens[self.i].kind == TokenKind.identifier:
+                    result.data = [IdentExpression(self.expect_consume(TokenKind.identifier).literal)]
+                else:
+                    result.data = [self.parse_expression()]
+                self.end_line()
+            case TokenKind.command_waterworks_run:
+                result.kind = CommandKind.waterworks_run
+                self.i += 1
+                self.end_line()
             case TokenKind.command_tozone:
                 result.kind = CommandKind.tozone
                 self.i += 1

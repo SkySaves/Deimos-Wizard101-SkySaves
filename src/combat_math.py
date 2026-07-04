@@ -95,12 +95,25 @@ def spell_effect_stacking_id(spell_template_id: int, enchantment_spell_template_
     return (spell_template_id, enchantment_spell_template_id)
 
 
-async def base_damage_calculation_from_id(client: Client, members: List[CombatMember], caster_id: int, target_id: int, damage: float, damage_type: int, global_effect: DynamicSpellEffect = None, force_crit: bool = False) -> float:
+async def base_damage_calculation_from_id(client: Client, members: List[CombatMember], caster_id: int, target_id: int, damage: float, damage_type: int, global_effect: DynamicSpellEffect = None, force_crit: bool = False, bonus_armor_piercing: float = 0, bonus_outgoing_damage_percent: float = 0, bonus_incoming_damage_percent: float = 0, diagnostics: dict = None) -> float:
     # Calculates damage from given base damage value, and is the basis for both exact and damage potential calculation. Works based off of IDs.
 
     # Get base objects from ID arguments
     caster = await id_to_member(caster_id, members)
     target = await id_to_member(target_id, members)
+    initial_base_damage = damage
+    if diagnostics is not None:
+        diagnostics.clear()
+        diagnostics.update({
+            "initial_base_damage": initial_base_damage,
+            "initial_damage_type": damage_type,
+            "force_crit": force_crit,
+            "bonus_armor_piercing": bonus_armor_piercing,
+            "bonus_outgoing_damage_percent": bonus_outgoing_damage_percent,
+            "bonus_incoming_damage_percent": bonus_incoming_damage_percent,
+            "caster_effects": [],
+            "target_effects": [],
+        })
 
     # Caster-specific objects
     caster_stats = await caster.get_stats()
@@ -148,6 +161,18 @@ async def base_damage_calculation_from_id(client: Client, members: List[CombatMe
     caster_flat_damages = caster_flat_damages[initial_damage_type_index]
     caster_crit = caster_crits[initial_damage_type_index]
     caster_pierce = caster_pierces[initial_damage_type_index]
+    caster_pierce += bonus_armor_piercing
+    if diagnostics is not None:
+        diagnostics.update({
+            "caster_damage_stat": caster_damage,
+            "caster_flat_damage_stat": caster_flat_damages,
+            "caster_critical_rating": caster_crit,
+            "caster_base_pierce": caster_pierces[initial_damage_type_index],
+            "caster_total_pierce_before_effects": caster_pierce,
+            "target_resist_stat": target_resistances[initial_damage_type_index],
+            "target_flat_resist_stat": target_flat_resistances[initial_damage_type_index],
+            "target_block_rating": target_blocks[initial_damage_type_index],
+        })
 
     # Curve damage stats
     curved_caster_damage = await curve_damage(client, caster, caster_damage)
@@ -165,6 +190,14 @@ async def base_damage_calculation_from_id(client: Client, members: List[CombatMe
         if stacking_id not in seen_caster_effect_stacking_ids \
                 and (effect_atr.damage_type == damage_type or effect_atr.damage_type == 80289):
             seen_caster_effect_stacking_ids.add(stacking_id)
+            if diagnostics is not None:
+                diagnostics["caster_effects"].append({
+                    "effect_type": effect_atr.effect_type.name,
+                    "effect_param": effect_atr.effect_param,
+                    "damage_type": effect_atr.damage_type,
+                    "spell_template_id": effect_atr.spell_template_id,
+                    "enchantment_spell_template_id": effect_atr.enchantment_spell_template_id,
+                })
             match effect_atr.effect_type:
                 case SpellEffects.modify_outgoing_damage:
                     damage *= (effect_atr.effect_param / 100) + 1
@@ -181,6 +214,9 @@ async def base_damage_calculation_from_id(client: Client, members: List[CombatMe
                 case _:
                     pass
 
+    if bonus_outgoing_damage_percent:
+        damage *= (bonus_outgoing_damage_percent / 100) + 1
+
     # incoming hanging effects (target)
     seen_target_effect_stacking_ids = set()
     for effect_atr in target_effect_atrs:
@@ -188,6 +224,14 @@ async def base_damage_calculation_from_id(client: Client, members: List[CombatMe
         if stacking_id not in seen_target_effect_stacking_ids \
                 and (effect_atr.damage_type == damage_type or effect_atr.damage_type == 80289):
             seen_target_effect_stacking_ids.add(stacking_id)
+            if diagnostics is not None:
+                diagnostics["target_effects"].append({
+                    "effect_type": effect_atr.effect_type.name,
+                    "effect_param": effect_atr.effect_param,
+                    "damage_type": effect_atr.damage_type,
+                    "spell_template_id": effect_atr.spell_template_id,
+                    "enchantment_spell_template_id": effect_atr.enchantment_spell_template_id,
+                })
             match effect_atr.effect_type:
                 # traps/shields, and pierce handling
                 case SpellEffects.modify_incoming_damage:
@@ -220,6 +264,9 @@ async def base_damage_calculation_from_id(client: Client, members: List[CombatMe
                 case _:
                     pass
 
+    if bonus_incoming_damage_percent:
+        damage *= (bonus_incoming_damage_percent / 100) + 1
+
     final_damage_type = damage_type
     final_damage_type_index = school_list_ids[final_damage_type]
 
@@ -233,6 +280,9 @@ async def base_damage_calculation_from_id(client: Client, members: List[CombatMe
 
     # calculates critical multiplier and chance
     # This assumes that caster crit uses the initial damage school, but target block applies to the final damage school.
+    critical_applied = False
+    critical_multiplier = 1.0
+    critical_chance = 0.0
     if caster_crit > 0:
         if caster_level > 100:
             caster_level = 100
@@ -246,6 +296,8 @@ async def base_damage_calculation_from_id(client: Client, members: List[CombatMe
         # TODO: Express both the crit & non-crit values, along with the crit percentage.
         if (crit_chance >= 0.85 and force_crit is None) or force_crit:
             damage *= crit_damage_multiplier
+            critical_applied = True
+            critical_multiplier = crit_damage_multiplier
 
     # Apply flat resist
     damage -= target_flat_resist
@@ -262,5 +314,20 @@ async def base_damage_calculation_from_id(client: Client, members: List[CombatMe
         curved_target_resist = abs(curved_target_resist) + 1
 
     damage *= curved_target_resist
+
+    if diagnostics is not None:
+        diagnostics.update({
+            "final_damage_type": final_damage_type,
+            "damage_type_converted": final_damage_type != initial_damage_type,
+            "target_final_resist_stat": target_resist,
+            "target_final_flat_resist_stat": target_flat_resist,
+            "target_final_block_rating": target_block,
+            "critical_applied": critical_applied,
+            "critical_multiplier": critical_multiplier,
+            "critical_chance": critical_chance,
+            "final_target_resist_multiplier": curved_target_resist,
+            "remaining_pierce_after_wards": caster_pierce,
+            "estimated_damage": damage,
+        })
 
     return damage

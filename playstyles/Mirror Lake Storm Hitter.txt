@@ -1,0 +1,12 @@
+# Mirror Lake duo farming hitter profile for p2 Storm (level 146).
+# Prisms Storm-school enemies before Storm damage and only casts an AoE when
+# forced-critical combat math projects lethal damage against every living enemy.
+# Uses Unstoppable instead of Epic in the Elephant guardian fight when legal.
+# Uses Galvanic Field as useful setup when no AoE is lethal and higher-priority setup is exhausted.
+# Uses only Tempest and regular/treasure-card Storm Lord as damage spells.
+# Mass Storm Prism is used only for multiple observed Storm enemies; fights 2/3 discard unused prisms.
+# While the Elephant's cheat shield is active, an AoE may fire when every other guardian will die.
+# Once the guardians are gone, the normal all-enemy lethal rule resumes.
+# deimos_profile: Mirror Lake Storm Hitter
+
+pass

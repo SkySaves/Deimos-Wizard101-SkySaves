@@ -99,8 +99,16 @@ HookHandler.deactivate_dance_game_moves_hook = deactivate_dance_game_moves_hook
 
 async def attempt_activate_dance_hook(client: Client, sleep_time: float = 0.1):
     hook_is_active = client.hook_handler._check_if_hook_active(DanceGameMovesHook)
+    identity = {
+        "label": client.title,
+        "window_handle": getattr(client, "window_handle", None),
+        "process_id": getattr(client, "process_id", None),
+        "hook_handler_id": id(client.hook_handler),
+    }
     if client.dance_hook_status and hook_is_active:
-        logger.debug(f"Auto Pet - Client {client.title}: Dance game hook already active.")
+        logger.debug(
+            f"Auto Pet - Client {client.title}: Dance game hook already active; identity={identity}."
+        )
         await asyncio.sleep(sleep_time)
         return True
 
@@ -117,7 +125,8 @@ async def attempt_activate_dance_hook(client: Client, sleep_time: float = 0.1):
     client.dance_hook_status = True
     logger.info(
         f"Auto Pet - Client {client.title}: Dance game hook activation succeeded "
-        f"(signature={signature_name})."
+        f"(signature={signature_name}, identity={identity}, "
+        f"moves_address={client.hook_handler._base_addrs.get('dance_game_moves')})."
     )
     await asyncio.sleep(sleep_time)
     return True
@@ -132,6 +141,12 @@ async def attempt_deactivate_dance_hook(client: Client, sleep_time: float = 0.1)
             logger.exception(f"Auto Pet - Client {client.title}: Dance game hook cleanup failed.")
 
         client.dance_hook_status = False
+        logger.info(
+            f"Auto Pet - Client {client.title}: Dance game hook deactivated; "
+            f"window_handle={getattr(client, 'window_handle', None)}, "
+            f"process_id={getattr(client, 'process_id', None)}, "
+            f"hook_handler_id={id(client.hook_handler)}."
+        )
     await asyncio.sleep(sleep_time)
 
 

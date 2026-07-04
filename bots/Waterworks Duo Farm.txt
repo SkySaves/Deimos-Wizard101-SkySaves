@@ -1,0 +1,16 @@
+###deimos_expertmode
+# Waterworks Duo Farm
+# Required roles: p1 = Storm hitter/route leader, p2 = level 60 Death support.
+# Start both clients at the Waterworks sigil in Crab Alley.
+# This bot loads isolated Waterworks combat profiles and runs one bounded dungeon cycle.
+# Leave the global Combat toggle off; the route runner starts role-specific combat itself.
+# Auto Dialogue may remain enabled, but the route's required interactions are handled directly.
+
+if NOT playercount 2 {
+	print "Waterworks Duo Farm requires exactly two hooked clients: p1 Storm and p2 Death."
+	kill
+}
+
+print "Loading Waterworks Duo Farm profiles."
+loadplaystyle "Waterworks Duo Farm"
+waterworksrun

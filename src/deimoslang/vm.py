@@ -6,6 +6,7 @@ from wizwalker import AddressOutOfRange, Client, XYZ, Keycode, MemoryReadError, 
 from wizwalker.memory import DynamicClientObject
 from wizwalker.memory.memory_objects.quest_data import QuestData, GoalData
 from wizwalker.extensions.wizsprinter import SprintyClient
+from wizwalker.extensions.wizsprinter.sprinty_combat import SprintyCombat
 from wizwalker.extensions.wizsprinter.wiz_sprinter import Coroutine, upgrade_clients
 from wizwalker.extensions.wizsprinter.wiz_navigator import toZone
 from wizwalker.extensions.scripting.deck_builder import DeckBuilder
@@ -25,7 +26,16 @@ from src.dance_game_hook import attempt_activate_dance_hook
 from src.utils import is_visible_by_path, is_free, get_window_from_path, refill_potions, refill_potions_if_needed \
                     , logout_and_in, click_window_by_path, get_quest_name
 from src.command_parser import teleport_to_friend_from_list
-from src.config_combat import delegate_combat_configs, default_config, apply_combat_profile_options
+from src.config_combat import delegate_combat_configs, default_config, apply_combat_profile_options, combat_config_provider_for_client
+from src.mirror_lake_combat import (
+    MIRROR_LAKE_BALANCE_PROFILE_NAME,
+    MIRROR_LAKE_DUO_PROFILE_NAME,
+    MIRROR_LAKE_STORM_PROFILE_NAME,
+    MirrorLakeRoundCoordinator,
+    recover_mirror_lake_health_wisps,
+    verify_mirror_lake_baobab_marks,
+)
+from src.waterworks_bot import run_waterworks_duo_farm
 
 from loguru import logger
 
@@ -1426,6 +1436,128 @@ class VM:
                     for client in clients:
                         pos = await eval_arg(args[0], client)
                         tg.create_task(client.goto(pos.x, pos.y))
+            case "duofight":
+                args = instruction.data[2]
+                entity_name = await eval_arg(args[0], clients[0])
+                role_clients = {client.title.casefold(): client for client in self._clients}
+                balance = role_clients.get("p1")
+                storm = role_clients.get("p2")
+                if balance is None or storm is None or len(self._clients) != 2:
+                    raise VMError(
+                        f"duofight requires exactly two hooked clients with p1 Balance and p2 Storm; "
+                        f"found {[client.title for client in self._clients]}"
+                    )
+
+                logger.info(
+                    f"Mirror Lake combat entry started for {entity_name!r}: "
+                    f"p1={balance.title} Balance enters first; p2={storm.title} Storm joins second."
+                )
+
+                async def wait_for_battle(client: Client, timeout: float = 10.0) -> bool:
+                    deadline = asyncio.get_running_loop().time() + timeout
+                    while asyncio.get_running_loop().time() < deadline:
+                        if await client.in_battle():
+                            return True
+                        await asyncio.sleep(0.25)
+                    return await client.in_battle()
+
+                async def enter_balance_first() -> bool:
+                    for attempt in range(1, 4):
+                        if await balance.in_battle():
+                            return True
+                        entity = await balance.find_closest_by_vague_name(entity_name)
+                        if entity is None:
+                            logger.debug(
+                                f"Mirror Lake fight {entity_name!r}: p1 entry attempt {attempt}/3 "
+                                f"could not find the combat entity."
+                            )
+                            await asyncio.sleep(1)
+                            continue
+                        logger.debug(
+                            f"Mirror Lake fight {entity_name!r}: teleporting p1 Balance to combat, "
+                            f"attempt {attempt}/3."
+                        )
+                        await balance.teleport(await entity.location())
+                        if await wait_for_battle(balance):
+                            logger.info(f"Mirror Lake fight {entity_name!r}: p1 Balance entered combat first.")
+                            return True
+                    return False
+
+                if not await enter_balance_first():
+                    logger.error(
+                        f"Mirror Lake fight {entity_name!r}: p1 Balance failed to enter after 3 attempts; "
+                        f"p2 Storm was not sent in."
+                    )
+                    raise VMError(f"p1 failed to enter Mirror Lake fight {entity_name!r}")
+
+                storm_joined = False
+                for attempt in range(1, 4):
+                    if await storm.in_battle():
+                        storm_joined = True
+                        break
+                    logger.debug(
+                        f"Mirror Lake fight {entity_name!r}: teleporting p2 Storm to p1's duel circle, "
+                        f"attempt {attempt}/3."
+                    )
+                    await storm.teleport(await balance.body.position())
+                    if await wait_for_battle(storm):
+                        storm_joined = True
+                        break
+
+                if not storm_joined:
+                    logger.error(
+                        f"Mirror Lake fight {entity_name!r}: p2 Storm failed to join after 3 attempts. "
+                        f"Stopping this route cycle instead of starting the hitter alone."
+                    )
+                    raise VMError(f"p2 failed to join Mirror Lake fight {entity_name!r}")
+
+                logger.info(f"Mirror Lake fight {entity_name!r}: p2 Storm joined; starting role-specific combat.")
+                coordinator = MirrorLakeRoundCoordinator(str(entity_name))
+                await asyncio.gather(
+                    SprintyCombat(
+                        balance,
+                        combat_config_provider_for_client(balance, coordinator),
+                        True,
+                    ).wait_for_combat(),
+                    SprintyCombat(
+                        storm,
+                        combat_config_provider_for_client(storm, coordinator),
+                        True,
+                    ).wait_for_combat(),
+                )
+                logger.info(f"Mirror Lake fight {entity_name!r}: combat completed for p1 and p2.")
+                logger.info(
+                    f"Mirror Lake fight {entity_name!r}: starting bounded post-fight health wisp recovery."
+                )
+                try:
+                    recovery_complete = await recover_mirror_lake_health_wisps(
+                        [balance, storm],
+                        saved_route_step=str(entity_name),
+                    )
+                except Exception:
+                    logger.exception(
+                        f"Mirror Lake recovery failed at saved route step {entity_name!r}; "
+                        f"killing the bot instead of restarting from step 1."
+                    )
+                    self.kill()
+                    return
+                if not recovery_complete:
+                    logger.error(
+                        f"Mirror Lake recovery/return was not confirmed at saved route step {entity_name!r}; "
+                        f"killing the bot to prevent repeated fresh-sigil attempts."
+                    )
+                    self.kill()
+                    return
+                logger.info(
+                    f"Mirror Lake route state=RESUMING_SAVED_STEP; recovery complete, continuing after "
+                    f"fight step {entity_name!r}."
+                )
+            case "waterworks_run":
+                logger.info("Starting isolated Waterworks Duo Farm route runner.")
+                if not await run_waterworks_duo_farm(self._clients):
+                    logger.error("Waterworks Duo Farm stopped after a bounded route failure.")
+                    self.kill()
+                    return
             case "waitfor":
                 args = instruction.data[2]
                 completion: bool = args[-1]
@@ -1815,6 +1947,28 @@ class VM:
                 for i, client in enumerate(self._clients):
                     client.combat_config = delegated.get(i, default_config)
                     apply_combat_profile_options(client, client.combat_config)
+                mirror_lake_profiles = {
+                    MIRROR_LAKE_BALANCE_PROFILE_NAME.casefold(),
+                    MIRROR_LAKE_DUO_PROFILE_NAME.casefold(),
+                    MIRROR_LAKE_STORM_PROFILE_NAME.casefold(),
+                }
+                if any(
+                    getattr(client, "combat_profile_name", "").strip().casefold()
+                    in mirror_lake_profiles
+                    for client in self._clients
+                ):
+                    marks_verified = await verify_mirror_lake_baobab_marks(
+                        self._clients,
+                        attempt_set=True,
+                        context="Mirror Lake profile load before sigil entry",
+                    )
+                    if not marks_verified:
+                        message = (
+                            "Mirror Lake requires a usable Baobab mark before starting. "
+                            "Set the mark in Baobab Crossroads, then start the bot."
+                        )
+                        logger.error(message)
+                        raise VMError(message)
                 self.current_task.ip += 1
 
             case InstructionKind.deimos_call:

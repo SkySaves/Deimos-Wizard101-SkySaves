@@ -1,0 +1,4 @@
+# Waterworks-only level 60 Death support profile.
+# Use p2 and run the Waterworks Duo Farm bot for full cheat/route context.
+# deimos_profile: Waterworks Death Support
+pass

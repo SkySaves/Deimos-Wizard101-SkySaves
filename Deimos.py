@@ -40,7 +40,17 @@ from src.gui_inputs import param_input, trunc
 from src import discsdk
 from wizwalker.extensions.wizsprinter.wiz_navigator import toZoneDisplayName, toZone
 from wizwalker.extensions.wizsprinter.sprinty_combat import SprintyCombat
-from src.config_combat import StrCombatConfigProvider, CarriedSupportCombatProvider, delegate_combat_configs, default_config, apply_combat_profile_options, combat_config_provider_for_client
+from src.config_combat import (
+	StrCombatConfigProvider,
+	CarriedSupportCombatProvider,
+	delegate_combat_configs,
+	default_config,
+	apply_combat_profile_options,
+	combat_config_provider_for_client,
+	is_death_life_questing_death_support_profile,
+	is_death_life_questing_life_support_profile,
+	is_death_questing_death_support_profile,
+)
 from typing import List
 
 from src import gui as deimosgui
@@ -556,7 +566,12 @@ async def main():
 				p.side_questing_accept_until = 0.0
 				continue
 
-			if carry_follow_status and carry_leader_client is not None and p.process_id != carry_leader_client.process_id:
+			if (
+				carry_follow_status
+				and carry_leader_client is not None
+				and p.process_id != carry_leader_client.process_id
+				and not _is_death_life_questing_support(p)
+			):
 				p.side_questing_status = False
 				p.side_questing_accept_until = 0.0
 				continue
@@ -714,6 +729,20 @@ async def main():
 		return bool(carry_follow_status and leader_client is not None and hitter_follow_client is not None and client.process_id == hitter_follow_client.process_id)
 
 
+	def _is_death_life_questing_support(client: Client) -> bool:
+		return bool(
+			is_death_life_questing_death_support_profile(client)
+			or is_death_life_questing_life_support_profile(client)
+		)
+
+
+	def _is_profile_questing_support(client: Client) -> bool:
+		return bool(
+			is_death_questing_death_support_profile(client)
+			or _is_death_life_questing_support(client)
+		)
+
+
 	def _dialogue_primary_client():
 		questing_leader_client = _find_client_by_title_fragment(client_to_boost)
 		if questing_leader_client is not None:
@@ -730,6 +759,8 @@ async def main():
 			return 'conservative_hitter'
 		if _is_carry_follow_hitter(client):
 			return 'conservative_hitter'
+		if carry_follow_status and _is_death_life_questing_support(client):
+			return 'full_quester'
 		if primary_client is not None and client.process_id == primary_client.process_id:
 			return 'full_quester'
 		return 'conservative_follower'
@@ -765,7 +796,13 @@ async def main():
 			await asyncio.sleep(0.25)
 
 
-	async def _carry_support_provider(hitter_follow_client: Client):
+	async def _carry_support_provider(hitter_follow_client: Client, leader_client: Client = None):
+		if leader_client is not None and _is_profile_questing_support(leader_client):
+			logger.debug(
+				f'Carry Follow support using selected questing-support combat profile for '
+				f'{leader_client.title}; not overriding with legacy CarriedSupportCombatProvider.'
+			)
+			return combat_config_provider_for_client(leader_client)
 		try:
 			hitter_owner_id = await hitter_follow_client.client_object.global_id_full()
 		except Exception as error:
@@ -783,7 +820,7 @@ async def main():
 				f'Carry Follow - {leader_client.title} is leader in combat; '
 				f'supporting hitter {hitter_follow_client.title}.'
 			)
-			battle = SprintyCombat(leader_client, await _carry_support_provider(hitter_follow_client), True)
+			battle = SprintyCombat(leader_client, await _carry_support_provider(hitter_follow_client, leader_client), True)
 			await battle.wait_for_combat()
 		except asyncio.CancelledError:
 			return
@@ -885,6 +922,47 @@ async def main():
 					):
 						distance, duel_circle_xyz = await nearest_duel_circle_distance_and_xyz(SprintyClient(leader_client))
 						if duel_circle_xyz is not None:
+							support_clients = [
+								client for client in walker.clients
+								if (
+									client.process_id not in {leader_client.process_id, hitter_follow_client.process_id}
+									and _is_death_life_questing_support(client)
+									and await client.zone_name() == leader_zone
+								)
+							]
+							for support_client in support_clients:
+								if (
+									await is_free(support_client)
+									and not await support_client.in_battle()
+									and not support_client.entity_detect_combat_status
+									and not support_client.invincible_combat_timer
+								):
+									logger.debug(
+										f'Carry Follow - {leader_client.title} is in combat; teleporting support '
+										f'{support_client.title} to duel circle before hitter {hitter_follow_client.title}.'
+									)
+									support_client.entity_detect_combat_status = True
+									support_client.just_entered_combat = time.time()
+									try:
+										await support_client.teleport(duel_circle_xyz)
+									except ValueError:
+										support_client.entity_detect_combat_status = False
+										support_client.just_entered_combat = None
+									await asyncio.sleep(1.0)
+
+							supports_ready = all(
+								support_client.entity_detect_combat_status or await support_client.in_battle()
+								for support_client in support_clients
+							)
+							if support_clients and not supports_ready:
+								if time.time() - last_wait_log > 3.0:
+									logger.debug(
+										f'Carry Follow - delaying hitter {hitter_follow_client.title}; waiting for supports '
+										f'{[support.title for support in support_clients]} to join first.'
+									)
+									last_wait_log = time.time()
+								continue
+
 							logger.debug(
 								f'Carry Follow - {leader_client.title} is in combat; teleporting '
 								f'{hitter_follow_client.title} to duel circle at distance {distance}.'
@@ -963,6 +1041,15 @@ async def main():
 				leader_client.side_questing_accept_until = time.time() + 30.0
 			hitter_follow_client.side_questing_status = False
 			hitter_follow_client.side_questing_accept_until = 0.0
+			for p in walker.clients:
+				if p.process_id in {leader_client.process_id, hitter_follow_client.process_id}:
+					continue
+				if _is_death_life_questing_support(p):
+					p.side_questing_status = side_questing_status
+					if side_questing_status:
+						p.side_questing_accept_until = time.time() + 30.0
+					else:
+						p.side_questing_accept_until = 0.0
 			logger.debug(
 				f'Carry Follow hotkey pressed, enabling carry follow. '
 				f'Leader={leader_client.title}, hitter={hitter_follow_client.title}, '
@@ -1026,18 +1113,26 @@ async def main():
 		global auto_pet_status
 
 		if not freecam_status:
-			auto_pet_status ^= True
-			for p in walker.clients:
-				p.auto_pet_status ^= True
-
-			if auto_pet_task is not None and not auto_pet_task.cancelled():
-				logger.debug(f'Disabling auto pet.')
+			task_active = auto_pet_task is not None and not auto_pet_task.done()
+			if task_active:
+				auto_pet_status = False
+				for p in walker.clients:
+					p.auto_pet_status = False
+				logger.info(
+					f"Disabling Auto Pet for clients={[p.title for p in walker.clients]}."
+				)
 				gui_send_queue.put(deimosgui.GUICommand(deimosgui.GUICommandType.UpdateWindow, ('Auto PetStatus', 'Disabled')))
 				auto_pet_task.cancel()
 				auto_pet_task = None
 
 			else:
-				logger.debug(f'Enabling auto pet.')
+				auto_pet_status = True
+				for p in walker.clients:
+					p.auto_pet_status = True
+				logger.info(
+					f"Enabling Auto Pet for clients={[p.title for p in walker.clients]}; "
+					f"identities={[{'label': p.title, 'window_handle': p.window_handle, 'process_id': p.process_id} for p in walker.clients]}."
+				)
 				gui_send_queue.put(deimosgui.GUICommand(deimosgui.GUICommandType.UpdateWindow, ('Auto PetStatus', 'Enabled')))
 				auto_pet_task = asyncio.create_task(try_task_coro(auto_pet_loop, walker.clients, True))
 
@@ -1223,7 +1318,7 @@ async def main():
 								)
 								battle = SprintyCombat(
 									client,
-									await _carry_support_provider(hitter_follow_client),
+									await _carry_support_provider(hitter_follow_client, client),
 									True,
 								)
 						else:
@@ -1478,16 +1573,92 @@ async def main():
 
 	# logger.catch()
 	async def auto_pet_loop():
-		# Auto questing on a per client basis.
+		global auto_pet_task
+		global auto_pet_status
+
+		run_clients = list(walker.clients)
+		logger.info(
+			f"Auto Pet supervisor started; enabled_clients={[client.title for client in run_clients]}."
+		)
+
 		async def async_auto_pet(client: Client):
-			while True:
-				await asyncio.sleep(1)
+			identity = {
+				"label": client.title,
+				"window_handle": getattr(client, "window_handle", None),
+				"process_id": getattr(client, "process_id", None),
+			}
+			logger.info(f"Auto Pet - Client {client.title}: Independent worker started; identity={identity}.")
+			try:
+				if client not in walker.clients or not auto_pet_status:
+					logger.info(
+						f"Auto Pet - Client {client.title}: Worker stopped before launch because the client "
+						"is disconnected or Auto Pet is disabled."
+					)
+					return
+				stop_reason = await nomnom(
+					client,
+					ignore_pet_level_up=ignore_pet_level_up,
+					only_play_dance_game=only_play_dance_game,
+				)
+				client.auto_pet_status = False
+				logger.info(
+					f"Auto Pet - Client {client.title}: Independent worker stopped gracefully; "
+					f"reason={stop_reason!r}, last_phase={getattr(client, 'auto_pet_phase', None)!r}, "
+					f"cycle={getattr(client, 'auto_pet_cycle', 0)}."
+				)
+			except asyncio.CancelledError:
+				logger.info(
+					f"Auto Pet - Client {client.title}: Independent worker cancelled; "
+					f"last_phase={getattr(client, 'auto_pet_phase', None)!r}."
+				)
+				raise
+			except Exception:
+				client.auto_pet_status = False
+				continuing = [
+					other.title for other in run_clients
+					if other is not client and getattr(other, "auto_pet_status", False)
+				]
+				logger.exception(
+					f"Auto Pet - Client {client.title}: Independent worker failed; "
+					f"last_phase={getattr(client, 'auto_pet_phase', None)!r}, "
+					f"cycle={getattr(client, 'auto_pet_cycle', 0)}, "
+					f"other_clients_continuing={continuing}."
+				)
+			finally:
+				client.feeding_pet_status = False
 
-				if client in walker.clients and auto_pet_status:
-					await nomnom(client, ignore_pet_level_up=ignore_pet_level_up, only_play_dance_game=only_play_dance_game)
+		client_tasks = []
+		for client in run_clients:
+			task = asyncio.create_task(async_auto_pet(client), name=f"auto-pet-{client.title}")
+			client_tasks.append(task)
+			logger.info(
+				f"Auto Pet - Client {client.title}: Independent task created; "
+				f"task_name={task.get_name()!r}."
+			)
 
-
-		await asyncio.gather(*[async_auto_pet(p) for p in walker.clients])
+		try:
+			results = await asyncio.gather(*client_tasks, return_exceptions=True)
+			logger.info(
+				f"Auto Pet supervisor finished all client workers; "
+				f"results={[type(result).__name__ if isinstance(result, BaseException) else result for result in results]}."
+			)
+		finally:
+			for task in client_tasks:
+				if not task.done():
+					task.cancel()
+			if client_tasks:
+				await asyncio.gather(*client_tasks, return_exceptions=True)
+			if auto_pet_task is asyncio.current_task():
+				for client in run_clients:
+					client.auto_pet_status = False
+				auto_pet_status = False
+				gui_send_queue.put(deimosgui.GUICommand(deimosgui.GUICommandType.UpdateWindow, ('Auto PetStatus', 'Disabled')))
+				auto_pet_task = None
+			else:
+				logger.info(
+					"Auto Pet supervisor cleanup skipped global status reset because a newer "
+					"supervisor already owns auto_pet_task."
+				)
 
 	async def nearest_duel_circle_distance_and_xyz(sprinter: SprintyClient):
 		min_distance = None
@@ -1619,14 +1790,36 @@ async def main():
 											continue
 
 										p.helper_clients = []
+										carry_support_clients = []
+										if carry_follow_ready:
+											carry_support_clients = [
+												client for client in other_clients
+												if (
+													client.process_id not in {carry_hitter_client.process_id, carry_leader_client.process_id}
+													and _is_death_life_questing_support(client)
+												)
+											]
 										none_in_solo_zone = True
 										all_already_in_battle = False
-										for c in other_clients:
-											if carry_follow_ready and c.process_id != carry_hitter_client.process_id:
+										ordered_other_clients = other_clients
+										if carry_follow_ready:
+											ordered_other_clients = sorted(
+												other_clients,
+												key=lambda client: (
+													client.process_id == carry_hitter_client.process_id,
+													client.title,
+												),
+											)
+										for c in ordered_other_clients:
+											if (
+												carry_follow_ready
+												and c.process_id != carry_hitter_client.process_id
+												and c not in carry_support_clients
+											):
 												if time.time() - last_carry_follow_guard_log > 5.0:
 													logger.debug(
 														f'Carry Follow guard - not teleporting {c.title}; '
-														f'only hitter {carry_hitter_client.title} follows leader combat.'
+														f'only hitter {carry_hitter_client.title} and configured questing supports follow leader combat.'
 													)
 													last_carry_follow_guard_log = time.time()
 												continue
@@ -1645,6 +1838,21 @@ async def main():
 																none_in_solo_zone = False
 
 											# if we are the hitter client, we've confirmed that we are the last to teleport, and no one is in a solo zone, or we are not the hitter client, then we can teleport
+											if client_is_hitter_client and carry_support_clients:
+												supports_ready = all(
+													support.entity_detect_combat_status or await support.in_battle()
+													for support in carry_support_clients
+												)
+												if not supports_ready:
+													if time.time() - last_carry_follow_guard_log > 3.0:
+														logger.debug(
+															f'Carry Follow guard - delaying hitter {c.title}; waiting for support clients '
+															f'{[support.title for support in carry_support_clients]} to enter first.'
+														)
+														last_carry_follow_guard_log = time.time()
+													continue
+
+											# if we are the hitter client, we've confirmed that support/questing clients are already joining, and no one is in a solo zone, or we are not the hitter client, then we can teleport
 											if (client_is_hitter_client and all_already_in_battle and none_in_solo_zone) or not client_is_hitter_client:
 												if await is_free(c) and not c.entity_detect_combat_status and not c.invincible_combat_timer and c.just_entered_combat is None:
 													# player_distance = calc_Distance(await c.body.position(), await p.body.position())
@@ -1653,6 +1861,8 @@ async def main():
 													if hitter_client is not None:
 														if all_already_in_battle and hitter_client in c.title:
 															# slight delay to ensure hitter makes it to the circle last
+															await asyncio.sleep(1.0)
+														elif _is_death_life_questing_support(c):
 															await asyncio.sleep(1.0)
 
 													if await c.zone_name() == await p.zone_name():
@@ -2002,6 +2212,10 @@ async def main():
 		client.sigil_status = False
 		client.auto_pet_status = False
 		client.feeding_pet_status = False
+		client.auto_pet_phase = "idle"
+		client.auto_pet_cycle = 0
+		client.auto_pet_phase_started_at = 0.0
+		client.auto_pet_stop_reason = None
 		client.use_team_up = use_team_up
 		client.dance_hook_status = False
 		client.entity_detect_combat_status = False
@@ -2418,7 +2632,8 @@ async def main():
 								speed_task = asyncio.create_task(try_task_coro(speed_switching, walker.clients))
 							elif name == "auto_pet":
 								for c in walker.clients:
-									c.feeding_pet_status = True
+									c.auto_pet_status = True
+									c.feeding_pet_status = False
 								auto_pet_task = asyncio.create_task(try_task_coro(auto_pet_loop, walker.clients, True))
 							elif name == "carry_follow":
 								carry_follow_task = asyncio.create_task(try_task_coro(carry_follow_loop, walker.clients, True))
@@ -3548,7 +3763,8 @@ async def main():
 		if auto_pet_task is not None and not auto_pet_task.cancelled():
 			auto_pet_task.cancel()
 			for c in walker.clients:
-				c.feeding_pet_status = True
+				c.auto_pet_status = True
+				c.feeding_pet_status = False
 			auto_pet_task = asyncio.create_task(try_task_coro(auto_pet_loop, walker.clients, True))
 
 	try:

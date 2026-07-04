@@ -38,6 +38,8 @@ COLLECT_OBJECT_DEFAULT_SCAN_RADIUS = 2200.0
 COLLECT_OBJECT_DEFAULT_SCAN_TIMEOUT_SECONDS = 45.0
 COLLECT_OBJECT_DEFAULT_MAX_FAILED_ATTEMPTS = 6
 COLLECT_OBJECT_DEFAULT_SCAN_STEP_SIZE = 550.0
+COLLECT_OBJECT_DEFAULT_BLIND_SCAN_ENABLED = False
+COLLECT_OBJECT_DEFAULT_DIRECT_TELEPORT_ENABLED = False
 COLLECT_OBJECT_FAILED_CACHE_SECONDS = 300.0
 COLLECT_OBJECT_INTERACT_WAIT_SECONDS = 3.0
 COLLECT_OBJECT_SAFE_DISTANCE = 900.0
@@ -274,6 +276,12 @@ class Quester():
             return default
         return value if value > 0 else default
 
+    def collect_object_bool_setting(self, client: Client, attr: str, default: bool) -> bool:
+        value = getattr(client, attr, default)
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on", "enabled"}
+        return bool(value)
+
     def collect_object_interact_keycode(self, client: Client):
         key_name = str(getattr(client, "collect_object_interact_key", "X") or "X").upper()
         return getattr(Keycode, key_name, Keycode.X)
@@ -467,14 +475,32 @@ class Quester():
         return points
 
     async def move_to_collect_object_position(self, client: Client, xyz: XYZ) -> bool:
-        logger.debug(f'Client {client.title} moving to collect object using movement_mode={self.movement_mode}. Target={xyz}.')
-        if self.movement_mode in {"walk", "hybrid"}:
-            if await walk_to(client, xyz):
-                return True
+        direct_teleport_enabled = self.collect_object_bool_setting(
+            client,
+            "collect_object_direct_teleport_enabled",
+            COLLECT_OBJECT_DEFAULT_DIRECT_TELEPORT_ENABLED,
+        )
+        logger.debug(
+            f'Client {client.title} moving to collect object conservatively. '
+            f'quest_movement_mode={self.movement_mode}, direct_teleport_enabled={direct_teleport_enabled}, '
+            f'Target={xyz}.'
+        )
 
-            if self.movement_mode == "walk":
-                return False
+        if await walk_to(client, xyz, final_arrival_threshold=650.0):
+            logger.debug(f'Client {client.title} walked/nav-pathed near collect object target.')
+            return True
 
+        if not direct_teleport_enabled:
+            logger.debug(
+                f'Client {client.title} did not path to collect object target; direct teleport is disabled '
+                'to avoid wall/floor clipping. Candidate will be marked failed for now.'
+            )
+            return False
+
+        logger.warning(
+            f'Client {client.title} direct collect-object teleport is enabled; teleporting to raw entity '
+            f'coordinate {xyz}. This can clip through walls/floors in some zones.'
+        )
         return await self.move_to(client, xyz)
 
     async def wait_for_collect_objective_change(self, client: Client, before_text: str, timeout: float = COLLECT_OBJECT_INTERACT_WAIT_SECONDS) -> str:
@@ -571,7 +597,21 @@ class Quester():
         timeout_seconds = self.collect_object_float_setting(client, "collect_object_scan_timeout_seconds", COLLECT_OBJECT_DEFAULT_SCAN_TIMEOUT_SECONDS)
         max_failed_attempts = self.collect_object_int_setting(client, "collect_object_max_failed_attempts", COLLECT_OBJECT_DEFAULT_MAX_FAILED_ATTEMPTS)
         step_size = self.collect_object_float_setting(client, "collect_object_scan_step_size", COLLECT_OBJECT_DEFAULT_SCAN_STEP_SIZE)
-        origin = await client.body.position()
+        blind_scan_enabled = self.collect_object_bool_setting(
+            client,
+            "collect_object_blind_scan_enabled",
+            COLLECT_OBJECT_DEFAULT_BLIND_SCAN_ENABLED,
+        )
+        current_position = await client.body.position()
+        origin = current_position
+        origin_source = "current position"
+        try:
+            quest_position = await client.quest_position.position()
+            if calc_Distance(quest_position, XYZ(0.0, 0.0, 0.0)) > 1:
+                origin = quest_position
+                origin_source = "quest marker"
+        except (ValueError, MemoryReadError, AttributeError):
+            quest_position = None
         scan_points = self.bounded_collect_scan_points(origin, radius, step_size)
         scan_index = 0
         failed_attempts = 0
@@ -585,7 +625,10 @@ class Quester():
             f'profile_collect_object_fallback_enabled={profile_enabled}, '
             f'effective_enabled={self.collect_object_fallback_enabled(client)}, '
             f'timeout={round(timeout_seconds)}s, step_size={round(step_size)}, '
-            f'interact_key={getattr(client, "collect_object_interact_key", "X")}.'
+            f'interact_key={getattr(client, "collect_object_interact_key", "X")}, '
+            f'origin_source={origin_source}, origin={origin}, current_position={current_position}, '
+            f'blind_scan_enabled={blind_scan_enabled}, '
+            f'direct_teleport_enabled={self.collect_object_bool_setting(client, "collect_object_direct_teleport_enabled", COLLECT_OBJECT_DEFAULT_DIRECT_TELEPORT_ENABLED)}.'
         )
 
         while time.time() < start_time + timeout_seconds and failed_attempts < max_failed_attempts:
@@ -609,6 +652,14 @@ class Quester():
 
                 failed_attempts += 1
                 continue
+
+            if not blind_scan_enabled:
+                logger.info(
+                    f'Client {client.title} found no loaded memory entity for collect target "{collectible_name}" '
+                    f'near {origin_source}; blind scan movement is disabled to prevent wall/floor clipping. '
+                    'Returning to normal questing so the quest marker/navigation can move closer and stream entities in.'
+                )
+                return False
 
             if scan_index >= len(scan_points):
                 break
@@ -890,15 +941,38 @@ class Quester():
         await asyncio.gather(*[self.collect_wisps(p) for p in self.clients])
         await asyncio.gather(*[self.guarantee_use_potion(p) for p in self.clients])
 
-        any_client_needs_potions = False
-        for p in self.clients:
-            # If we have less than 1 potion left, send all clients to get potions (even if some don't need it).  Only do this once per questing loop
-            if await p.stats.potion_charge() < 1.0 and await p.stats.reference_level() >= 6:
-                any_client_needs_potions = True
+        questing_clients = await self.get_questing_clients()
+        refill_clients = []
+        for p in questing_clients:
+            potion_charge = await p.stats.potion_charge()
+            reference_level = await p.stats.reference_level()
+            potion_needed = await is_potion_needed(p, minimum_mana=16)
+            buy_enabled = bool(getattr(p, "buy_potions", True))
+            logger.debug(
+                f'Questing potion refill check: client={p.title}, charge={potion_charge}, '
+                f'level={reference_level}, potion_needed={potion_needed}, buy_enabled={buy_enabled}.'
+            )
+            if buy_enabled and potion_needed and potion_charge < 1.0 and reference_level >= 6:
+                refill_clients.append(p)
 
-        if any_client_needs_potions:
+        skipped_low_charge = [
+            p.title for p in questing_clients
+            if await p.stats.potion_charge() < 1.0 and p not in refill_clients
+        ]
+        if skipped_low_charge:
+            logger.info(
+                f'Questing skipped potion-buy trip for clients with empty bottles but no immediate potion need: '
+                f'{skipped_low_charge}. This prevents unnecessary home/Commons detours.'
+            )
+
+        if refill_clients:
             # Guaranteed teleport mark placement - marks until mana is lower than starting point
-            for p in self.clients:
+            original_zones = {p.process_id: await p.zone_name() for p in refill_clients}
+            logger.info(
+                f'Questing potion refill required for {[p.title for p in refill_clients]}; '
+                'only these active questing clients will leave the route.'
+            )
+            for p in refill_clients:
                 if await p.zone_name() != 'WizardCity/WC_Hub':
                     original_mana = await p.stats.current_mana()
                     while await p.stats.current_mana() >= original_mana:
@@ -906,9 +980,12 @@ class Quester():
                         await p.send_key(Keycode.PAGE_DOWN, 0.1)
                         await asyncio.sleep(.75)
 
-            await asyncio.gather(*[refill_potions(c, mark=False, recall=False, original_zone=await c.zone_name()) for c in self.clients])
+            await asyncio.gather(*[
+                refill_potions(c, mark=False, recall=False, original_zone=original_zones.get(c.process_id))
+                for c in refill_clients
+            ])
             # return all clients to original location, and if it fails, send all to commons
-            await asyncio.gather(*[self.gather_clients_from_potion_buy(c) for c in self.clients])
+            await asyncio.gather(*[self.gather_clients_from_potion_buy(c) for c in refill_clients])
 
     async def collect_wisps(self, p: Client):
         if await is_free(p):
@@ -1896,6 +1973,13 @@ class Quester():
 
 
     async def auto_collect_rewrite(self, client: Client):
+        logger.warning(
+            f'Client {client.title} skipped legacy auto_collect_rewrite chunk scanner. '
+            'That old path teleported underground to force-load map chunks and can clip through walls/floors. '
+            'The safer collect-object fallback now only uses loaded memory entities and quest-marker navigation.'
+        )
+        return
+
         quest_item_list = await self.get_collect_quest_object_name()
 
         entities_to_skip = ['Basic Positional', 'WispHealth', 'WispMana', 'KT_WispHealth', 'KT_WispMana', 'WispGold', 'DuelCircle', 'Player Object', 'SkeletonKeySigilArt', 'Basic Ambient', 'TeleportPad']
@@ -2136,6 +2220,15 @@ class Quester():
                 if ignore_hitter:
                     proxy_leader_client = self.current_leader_client
                     followup_teleport_clients = follower_clients
+                    if hitting_client:
+                        followup_teleport_clients = sorted(
+                            followup_teleport_clients,
+                            key=lambda client: hitting_client in client.title,
+                        )
+                        logger.debug(
+                            'Defeat quest followup teleport order with hitter last: '
+                            + ', '.join(client.title for client in followup_teleport_clients)
+                        )
 
                 logger.debug('Leader ' + self.current_leader_client.title + ' on defeat quest - staggering teleports')
 
@@ -2511,7 +2604,11 @@ class Quester():
             # keep in mind, the previous leader client may now be a follower client since we have just called determine_new_leader_and_followers()
             await self.handle_zone_correction(maybe_solo_zone, questing_friend_tp, gear_switching_in_solo_zones)
 
-            await self.scan_accept_and_prioritize_side_quests(self.current_leader_client, [self.current_leader_client])
+            present_questers = [
+                client for client in questing_clients
+                if await self.get_truncated_quest_objectives(client) == await self.get_truncated_quest_objectives(self.current_leader_client)
+            ] or [self.current_leader_client]
+            await self.scan_accept_and_prioritize_side_quests(self.current_leader_client, present_questers)
 
             if await is_free_leader_questing(self.current_leader_client):
                 if await self.handle_collect_object_fallback():

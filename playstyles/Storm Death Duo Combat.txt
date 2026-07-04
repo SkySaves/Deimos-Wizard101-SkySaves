@@ -1,0 +1,21 @@
+# Reusable two-client Storm + Death combat style.
+# p1 is Storm hitter. p2 is Death support.
+# Waterworks supplies extra Luska/Sylster fight context when launched through the Waterworks bot.
+
+### p1
+# deimos_profile: Storm Death Duo Storm Hitter
+# storm_death_assume_storm_crit: true
+# storm_death_use_same_turn_support_if_resolves_first: true
+# storm_death_max_setup_rounds: 3
+# storm_death_min_aoe_round: 1
+# storm_death_allow_nonlethal_progress_aoe: true
+pass
+
+### p2
+# deimos_profile: Storm Death Duo Death Support
+# storm_death_assume_storm_crit: true
+# storm_death_use_same_turn_support_if_resolves_first: true
+# storm_death_max_setup_rounds: 3
+# storm_death_min_aoe_round: 1
+# storm_death_allow_nonlethal_progress_aoe: true
+pass

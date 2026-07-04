@@ -36,6 +36,8 @@ class CommandKind(Enum):
     toggle_combat = auto()
     restart_bot = auto()
     cursor = auto() 
+    duofight = auto()
+    waterworks_run = auto()
 
 class TeleportKind(Enum):
     position = auto()

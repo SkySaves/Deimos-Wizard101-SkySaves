@@ -1,0 +1,175 @@
+###deimos_expertmode
+# Mirror Lake Duo Farm
+# Required roles: p1 = level 132 Balance support, p2 = level 146 Storm hitter.
+# Start both clients in Zafaria/ZF_Z00_Hub (Baobab Crossroads).
+# This bot loads its own combat profiles. Leave the global Combat toggle off.
+# Auto Dialogue may remain enabled for dungeon dialogue.
+# After each fight, clients below 90% use bounded local wisps, then potions, then optional Savannah recovery.
+# Savannah fallback recalls to a Baobab teleport mark, takes the physical
+# Savannah gate, actively collects wisps, then returns and restores the saved fight zone.
+# Profile load verifies/sets both Baobab marks before sigil entry, and every refreshed mark is re-verified.
+# A failed pre-final Recall stops safely; after the final fight, the known dungeon exit is a fallback.
+# It never uses HOME, END, housing, a house World Gate, or passive regeneration.
+
+loadplaystyle "Mirror Lake Duo Farm"
+
+block Clear_Possible_Dungeon_Exit {
+	times 2 {
+		mass clickwindow ['MessageBoxModalWindow', 'messageBoxBG', 'messageBoxLayout', 'AdjustmentWindow', 'Layout', 'rightButton']
+		sleep .2
+	}
+}
+
+block Mirror_Lake_Duo_Cycle {
+if NOT playercount 2 {
+	print "Mirror Lake Duo Farm requires exactly two hooked clients: p1 Balance and p2 Storm."
+	kill
+}
+
+print "Mirror Lake Duo Farm started. Roles confirmed by slot: p1 Balance support; p2 Storm hitter."
+
+if NOT inzone Zafaria/ZF_Z00_Hub {
+	print "Mirror Lake fresh-run start requires both clients in Baobab Crossroads. No END/restart is attempted; stopping to protect any active dungeon."
+	kill
+}
+
+print "Mirror Lake setup passed authoritative Baobab mark verification during profile load."
+
+mass usepotion 35, 20
+print "Mirror Lake step 1: entering the Mirror Lake sigil."
+
+times 3 {
+	if windowvisible ['WorldView', 'NPCRangeWin', 'imgBackground'] {
+		break
+	}
+	mass tp XYZ(3147.859130859375, 2730.8388671875, -956.4193725585938)
+	sleep 2
+	mass tp XYZ(3099.017578125, 2102.015380859375, -1069.771240234375)
+	sleep 1
+}
+
+if NOT windowvisible ['WorldView', 'NPCRangeWin', 'imgBackground'] {
+	print "Mirror Lake sigil interaction was not found after bounded retries. Loop guard triggered; stopping instead of restarting step 1."
+	kill
+}
+
+times 15 {
+	mass sendkey X, .1
+	sleep .1
+}
+
+times 30 {
+	if inzone Zafaria/ZF_Z11_Mirror_Lake {
+		break
+	}
+	sleep 1
+}
+
+if NOT inzone Zafaria/ZF_Z11_Mirror_Lake {
+	print "Mirror Lake sigil entry timed out. Loop guard triggered; stopping instead of retrying a fresh entry."
+	kill
+}
+
+print "Mirror Lake step 2: triggering opening dialogue and Tse-Tse fight."
+times 5 {
+	mass tp XYZ(73.93372344970703, 29.964479446411133, -1581.883056640625)
+	mass sendkey X, .1
+	call Clear_Possible_Dungeon_Exit
+	sleep .5
+}
+mass usepotion 35, 20
+print "Combat entry Tse-Tse: p1 Balance enters first; p2 Storm joins only after p1 is in combat."
+duofight "ZF-TseTse-Main-R11-Boss"
+
+print "Mirror Lake step 3: moving to Shining Mountain."
+times 3 {
+	p1 tp XYZ(-4030.483154296875, 4113.79931640625, -1121.250244140625)
+	sleep .2
+	p2 tp XYZ(-4030.483154296875, 4113.79931640625, -1121.250244140625)
+	sleep .5
+}
+times 30 {
+	if inzone Zafaria/ZF_Z12_Shining_Mountain {
+		break
+	}
+	sleep 1
+}
+if NOT inzone Zafaria/ZF_Z12_Shining_Mountain {
+	print "Shining Mountain transition timed out. Stopping without resetting dungeon progress."
+	kill
+}
+
+print "Mirror Lake step 4: spawning Spectral Guardians."
+times 5 {
+	mass tp XYZ(34.65625, 11426.75, 285.843994140625)
+	sleep .2
+}
+mass usepotion 35, 20
+print "Combat entry Spectral Guardians: p1 Balance enters first; p2 Storm joins second."
+duofight "ZF-Elephant-Spectral-Guardian-R11"
+
+print "Mirror Lake step 5: following Morganthe to the drained lake."
+times 5 {
+	mass tp XYZ(109.60980224609375, 8678.4228515625, 285.8439025878906)
+	sleep .2
+}
+times 3 {
+	p1 tp XYZ(97.54373931884766, 7932.9189453125, 408.73193359375)
+	sleep .2
+	p2 tp XYZ(97.54373931884766, 7932.9189453125, 408.73193359375)
+	sleep .5
+}
+times 30 {
+	if inzone Zafaria/ZF_Z13_Mirror_Lake_Drained {
+		break
+	}
+	sleep 1
+}
+if NOT inzone Zafaria/ZF_Z13_Mirror_Lake_Drained {
+	print "Drained Mirror Lake transition timed out. Stopping without resetting dungeon progress."
+	kill
+}
+
+print "Mirror Lake step 6: moving to Goliath Bruisers."
+times 5 {
+	mass tp XYZ(61.51839828491211, 338.7601013183594, -1514.029052734375)
+	sleep .2
+}
+mass usepotion 35, 20
+print "Combat entry Goliath Bruisers: p1 Balance enters first; p2 Storm joins second."
+duofight "ZF-Goliath-R11-Boss-03"
+
+print "Mirror Lake step 7: climbing the raised tower for Starburst Spiders."
+times 5 {
+	mass tp XYZ(5.0209197998046875, 4095.406982421875, -2321.304931640625)
+	sleep .2
+}
+mass usepotion 35, 20
+print "Combat entry Starburst Spiders: p1 Balance enters first; p2 Storm joins second."
+duofight "ZF-Spider-Model-Starburst-R11"
+
+print "Mirror Lake step 8: dungeon complete; returning both clients to Baobab Crossroads."
+times 5 {
+	mass tp XYZ(-3305.49072265625, 1442.46533203125, -1434.204345703125)
+	sleep .2
+}
+times 30 {
+	if inzone Zafaria/ZF_Z00_Hub {
+		break
+	}
+	sleep 1
+}
+
+if inzone Zafaria/ZF_Z00_Hub {
+	print "Mirror Lake Duo Farm cycle completed successfully. Restarting after recovery."
+	mass usepotion 35, 20
+	sleep 2
+} else {
+	print "Mirror Lake exit timed out. Stopping instead of restarting the route from step 1."
+	kill
+}
+
+return
+}
+
+call Mirror_Lake_Duo_Cycle

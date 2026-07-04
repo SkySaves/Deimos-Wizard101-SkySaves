@@ -1,0 +1,4 @@
+# Waterworks-only Storm hitter profile.
+# Use p1 and run the Waterworks Duo Farm bot for full cheat/route context.
+# deimos_profile: Waterworks Storm Hitter
+pass

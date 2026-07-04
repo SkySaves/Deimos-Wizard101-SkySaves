@@ -102,6 +102,8 @@ class TokenKind(Enum):
     command_restart_bot = auto()
     command_move_cursor = auto()
     command_move_cursor_window = auto() 
+    command_duofight = auto()
+    command_waterworks_run = auto()
 
     # command expressions
     command_expr_window_visible = auto()
@@ -518,6 +520,10 @@ class Tokenizer:
                                         put_simple(TokenKind.command_move_cursor, full)
                                     case "cursorwindow" | "mousewindow":
                                         put_simple(TokenKind.command_move_cursor_window, full) 
+                                    case "duofight" | "mirrorlakefight":
+                                        put_simple(TokenKind.command_duofight, full)
+                                    case "waterworksrun" | "waterworksduo":
+                                        put_simple(TokenKind.command_waterworks_run, full)
 
                                     # expression commands
                                     case "contains":
