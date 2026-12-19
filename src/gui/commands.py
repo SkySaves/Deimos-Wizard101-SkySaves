@@ -41,6 +41,7 @@ class GUICommandType(Enum):
     KillBot = auto()
 
     SetPlaystyles = auto()
+    PlaystyleValidationResult = auto()
 
     SetScale = auto()
 

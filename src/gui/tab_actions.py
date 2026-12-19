@@ -1,7 +1,7 @@
 """Flythrough, Bot, and Combat tabs — all share the editor+import/export/execute/kill pattern."""
 
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QFileDialog, QPushButton
-from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QFileDialog, QPushButton, QLabel
+from PyQt6.QtCore import Qt, QTimer
 
 from src.gui.commands import GUICommand, GUICommandType
 from src.gui.helpers import centered_label, repo_icon_btn, add_recent, show_recent_menu
@@ -173,6 +173,37 @@ def build_combat_tab(ctx):
     editor = QTextEdit()
     ctx.widget_tags['combat_config'] = editor
     layout.addWidget(editor, 1)
+    feedback = QLabel()
+    feedback.setWordWrap(True)
+    feedback.setTextFormat(Qt.TextFormat.PlainText)
+    feedback.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    layout.addWidget(feedback)
+    request_sequence = 0
+    pending_request = None
+    feedback_timer = QTimer(tab)
+    feedback_timer.setSingleShot(True)
+    feedback_timer.setInterval(15000)
+    feedback_timer.timeout.connect(lambda: feedback.setText(ctx.tl('playstyle_apply_unconfirmed')))
+
+    def clear_feedback():
+        nonlocal pending_request
+        pending_request = None
+        feedback_timer.stop()
+        feedback.clear()
+
+    def show_validation_result(result):
+        if pending_request is None or result.get('request_id') != pending_request:
+            return
+        clear_feedback()
+        status = ctx.tl(f"playstyle_{result['state']}")
+        if result['state'] == 'applied':
+            status = status.replace('{count}', str(result['count']))
+        elif result['state'] == 'invalid':
+            status = f"{status}\n{result['detail']}"
+        feedback.setText(status)
+
+    editor.textChanged.connect(clear_feedback)
+    ctx.exports['combat'] = {'validation_result': show_validation_result}
 
     btn_row = QHBoxLayout()
 
@@ -196,7 +227,14 @@ def build_combat_tab(ctx):
                 pass
 
     def set_playstyles_callback():
-        ctx.send_queue.put(GUICommand(GUICommandType.SetPlaystyles, editor.toPlainText()))
+        nonlocal request_sequence, pending_request
+        request_sequence += 1
+        pending_request = request_sequence
+        feedback.setText(ctx.tl('playstyle_applying'))
+        feedback_timer.start()
+        ctx.send_queue.put(GUICommand(GUICommandType.SetPlaystyles, {
+            'source': editor.toPlainText(), 'request_id': pending_request,
+        }))
 
     recent_btn = ctx.registry.action_icon_btn(ctx.svgs['recent'], ctx.tl('recent_imports'), lambda: None)
     recent_btn.clicked.disconnect()

@@ -37,13 +37,13 @@ from src.paths import advance_dialog_path, decline_quest_path, dialog_window_pat
 import pyperclip
 from src.sprinty_client import SprintyClient
 from src.gui_inputs import param_input, trunc
+from src.playstyle_validation import prepare_playstyle_application
 from src import discsdk
 from wizwalker.extensions.wizsprinter.wiz_navigator import toZoneDisplayName, toZone
 from wizwalker.extensions.wizsprinter.sprinty_combat import SprintyCombat
 from src.config_combat import (
 	StrCombatConfigProvider,
 	CarriedSupportCombatProvider,
-	delegate_combat_configs,
 	default_config,
 	apply_combat_profile_options,
 	combat_config_provider_for_client,
@@ -3299,15 +3299,51 @@ async def main():
 								logger.debug('Bot Killed')
 								bot_task = None
 						case deimosgui.GUICommandType.SetPlaystyles:
-							if not walker.clients:
-								logger.info("This GUI option requires hooks to be active, skipping.")
-								continue
-							combat_configs = delegate_combat_configs(str(com.data), len(walker.clients))
-							for i, client in enumerate(walker.clients):
-								client.combat_config = combat_configs.get(i, default_config)
-								apply_combat_profile_options(client, client.combat_config)
-							await toggle_combat_hotkey(False)
-							await toggle_combat_hotkey(False)
+							request = com.data if isinstance(com.data, dict) else {'source': str(com.data)}
+							source = request.get('source', '')
+							targets = tuple(walker.clients)
+							result = dict(request_id=request.get('request_id'))
+							try:
+								configs, error = prepare_playstyle_application(source, len(targets), default_config)
+								if error is not None:
+									result.update(state='invalid', detail=error)
+								elif not source.strip():
+									result.update(state='no_changes')
+								elif not targets:
+									result.update(state='no_clients')
+								elif any(
+									client.window_handle in _hooking_in_progress or not hasattr(client, 'combat_config')
+									for client in targets
+								):
+									result.update(state='hooking')
+								else:
+									previous = [(client, client.combat_config) for client in targets]
+									try:
+										for client, config in zip(targets, configs, strict=True):
+											client.combat_config = config
+											apply_combat_profile_options(client, config)
+										if not freecam_status and combat_task is not None and not combat_task.done():
+											new_task = asyncio.create_task(try_task_coro(combat_loop, walker.clients, True))
+											combat_task.cancel()
+											combat_task = new_task
+									except Exception:
+										logger.exception('Could not apply playstyles.')
+										result.update(state='failed_unchanged')
+										for client, config in previous:
+											try:
+												client.combat_config = config
+												apply_combat_profile_options(client, config)
+											except Exception:
+												logger.exception('Could not restore a client playstyle.')
+												result.update(state='restore_failed')
+									else:
+										result.update(state='applied', count=len(targets))
+							except Exception:
+								logger.exception('Could not validate playstyles.')
+								result.update(state='failed_unchanged')
+							gui_send_queue.put(deimosgui.GUICommand(
+								deimosgui.GUICommandType.PlaystyleValidationResult, result,
+							))
 						case deimosgui.GUICommandType.SetScale:
 							if not walker.clients:
 								logger.info("This GUI option requires hooks to be active, skipping.")

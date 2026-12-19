@@ -1,5 +1,6 @@
 import os
 
+import pywintypes
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QCheckBox, QLineEdit, QListWidget, QListWidgetItem, QDialog,
@@ -8,6 +9,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QSize
 
 from src.gui.commands import GUICommand, GUICommandType
+from src.gui.client_window_layout import restore_client_windows, tile_client_windows
 from src.gui.helpers import (
     centered_label, launcher_icon_btn, launcher_small_icon_btn,
     spinning_loader_widget,
@@ -95,6 +97,7 @@ def build_launcher_tab(ctx):
 
     _hooking_handles = set()
     _last_hooked_data = {}
+    original_placements = {}
 
     columns_layout.addLayout(right_col, 1)
     launcher_layout.addLayout(columns_layout, 1)
@@ -274,6 +277,9 @@ def build_launcher_tab(ctx):
         unmanaged = _last_hooked_data.get('unmanaged', [])
         hooking_backend = set(_last_hooked_data.get('hooking', []))
         hooked_handle_set = {info['handle'] for info in hooked}
+        for handle in list(original_placements):
+            if handle not in hooked_handle_set:
+                original_placements.pop(handle)
 
         for info in hooked:
             item = QListWidgetItem()
@@ -401,6 +407,42 @@ def build_launcher_tab(ctx):
                     ctx.settings.set_setting('game_path', path)
         path_row.addWidget(launcher_icon_btn(ctx, svgs['folder'], tl('game_path'), _pick))
         dlg_layout.addLayout(path_row)
+
+        window_status = QLabel()
+        window_status.setWordWrap(True)
+
+        def _arrange_windows(restore: bool):
+            hooking = set(_last_hooked_data.get('hooking', []))
+            handles = [
+                client['handle'] for client in _last_hooked_data.get('hooked', [])
+                if client['handle'] not in hooking
+            ]
+            if not handles:
+                window_status.setText(tl('client_layout_no_clients'))
+                return
+            try:
+                if restore:
+                    count, failed = restore_client_windows(handles, original_placements)
+                    key = 'client_layout_restored' if count or failed else 'client_layout_nothing_to_restore'
+                else:
+                    count, failed = tile_client_windows(handles, int(dlg.winId()), original_placements)
+                    key = 'client_layout_tiled'
+            except pywintypes.error:
+                window_status.setText(tl('client_layout_failed').replace('{count}', str(len(handles))))
+                return
+            message = tl(key).replace('{count}', str(count))
+            if failed:
+                message += ' ' + tl('client_layout_failed').replace('{count}', str(failed))
+            window_status.setText(message)
+
+        window_row = QHBoxLayout()
+        for key, restore in (('client_layout_tile', False), ('client_layout_restore', True)):
+            button = QPushButton(tl(key))
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda checked=False, restore=restore: _arrange_windows(restore))
+            window_row.addWidget(button)
+        dlg_layout.addLayout(window_row)
+        dlg_layout.addWidget(window_status)
         dlg.adjustSize()
         dlg.exec()
 

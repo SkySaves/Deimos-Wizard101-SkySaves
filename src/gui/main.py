@@ -664,6 +664,9 @@ def manage_gui(send_queue: queue.Queue, recv_queue: queue.Queue, theme_dict, too
                         if action_cb:
                             action_cb()
 
+                    case GUICommandType.PlaystyleValidationResult:
+                        ctx.exports['combat']['validation_result'](com.data)
+
                     case GUICommandType.UpdateAccountList:
                         if com.data is not None:
                             _populate_account_list(com.data)
