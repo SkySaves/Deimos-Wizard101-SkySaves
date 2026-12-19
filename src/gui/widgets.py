@@ -992,12 +992,10 @@ class PyQtSink:
             level = split_msg[1].lstrip().rstrip()
 
         def collapse_log(input: str) -> str:
-            if "-" not in input:
-                return input
-            split_input = input.split("-")
-            if len(split_input) < 4:
-                return input
-            return split_input[3].lstrip()
+            parts = input.split(" | ", 2)
+            rest = parts[2] if len(parts) == 3 else input
+            _, separator, message = rest.partition(" - ")
+            return message.lstrip() if separator else input
 
         truncated_message = level + " - " + collapse_log(clean_message)
 
