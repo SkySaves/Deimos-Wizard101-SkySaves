@@ -1,0 +1,19 @@
+###deimos_expertmode
+# Sister Sanderson Trio Farm
+# Required roles: p1 Death, p2 Storm, p3 Life.
+# Start all three clients standing on the Sister Sanderson sigil.
+# Disable Use Team Up, global Combat, Auto Sigil, Questing, and Carry Follow.
+# The runner enters combat in the required order: p1 Death, p3 Life, p2 Storm.
+# It loads isolated combat profiles, repeats the one-room fight, exits, and re-enters.
+# Round 3 adds p1 Balanceblade and p3 Star Blade while p2 deliberately passes before its Sirens round.
+# If Sirens leaves a survivor, p1 casts Attenuate and p3 casts Balanceblade before p2 uses Stormzilla.
+# It will not re-enter until p1, p2, and p3 have reached exact maximum health from outside wisps.
+
+if NOT playercount 3 {
+	print "Sister Sanderson Trio Farm requires exactly three clients: p1 Death, p2 Storm, p3 Life."
+	kill
+}
+
+print "Loading Sister Sanderson Trio Farm profiles and starting the repeat loop."
+loadplaystyle "Sister Sanderson Trio Farm"
+sistersandersonrun

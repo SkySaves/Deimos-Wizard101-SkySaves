@@ -38,6 +38,7 @@ class CommandKind(Enum):
     cursor = auto() 
     duofight = auto()
     waterworks_run = auto()
+    sister_sanderson_run = auto()
 
 class TeleportKind(Enum):
     position = auto()

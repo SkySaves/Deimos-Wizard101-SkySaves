@@ -1,3 +1,4 @@
+import asyncio
 from typing import Any, Dict, List, Optional, Tuple
 
 from loguru import logger
@@ -20,6 +21,10 @@ DEATH_LIFE_QUESTING_STORM_CARRY_PROFILE_NAME = "Death Life Questing Storm Carry 
 DEATH_LIFE_QUESTING_DEATH_PROFILE_NAME = "Death Life Questing Storm Carry Death Support"
 DEATH_LIFE_QUESTING_STORM_PROFILE_NAME = "Death Life Questing Storm Carry Storm Hitter"
 DEATH_LIFE_QUESTING_LIFE_PROFILE_NAME = "Death Life Questing Storm Carry Life Support"
+SIMPLE_DEATH_LIFE_STORM_CARRY_PROFILE_NAME = "Death Life Storm Simple Carry Combat"
+SIMPLE_DLS_DEATH_PROFILE_NAME = "Death Life Storm Simple Carry Death Support"
+SIMPLE_DLS_STORM_PROFILE_NAME = "Death Life Storm Simple Carry Storm Hitter"
+SIMPLE_DLS_LIFE_PROFILE_NAME = "Death Life Storm Simple Carry Life Support"
 STORM_SCHOOL_ID = 83375795
 
 
@@ -28,10 +33,34 @@ class StormDeathDuoRoundCoordinator(MirrorLakeRoundCoordinator):
         super().__init__(fight_entity_name)
         self.cheat_policy_name = "none"
         self.death_support_resolves_before_storm = False
+        self.support_action_claims: Dict[Tuple[int, int, Optional[int], Optional[int]], str] = {}
         self.death_resolution_reason = (
             "No route-provided turn-order proof is available; same-turn Death support is treated as "
             "next-round support until a route coordinator proves Death resolves before Storm."
         )
+
+    def claim_support_action(
+        self,
+        round_number: int,
+        label: str,
+        target_owner_id: int,
+        base_template_id: Optional[int],
+        enchant_template_id: Optional[int],
+    ) -> Tuple[bool, str]:
+        claim_key = (
+            round_number,
+            target_owner_id,
+            base_template_id,
+            enchant_template_id or 0,
+        )
+        existing = self.support_action_claims.get(claim_key)
+        if existing is not None:
+            return False, (
+                f"same-round support action already claimed by {existing}; "
+                f"target_owner_id={target_owner_id}, base={base_template_id}, enchant={enchant_template_id or 0}"
+            )
+        self.support_action_claims[claim_key] = label
+        return True, "same-round support action claim reserved"
 
     def current_death_action_for_storm(self, round_number: int) -> Optional[Dict[str, Any]]:
         action = super().current_balance_action(round_number)
@@ -128,35 +157,7 @@ class StormDeathDuoDeathSupportCombatProvider(MirrorLakeCombatProvider):
 
         candidates: List[Tuple[str, Dict[str, Any], Optional[Dict[str, Any]], Any, int, TargetType, Optional[int], str, str]] = []
 
-        if best_boss and allow_traps:
-            if feint and potent:
-                candidates.append((
-                    "Potent Feint",
-                    feint,
-                    potent,
-                    best_boss["member"],
-                    best_boss["owner_id"],
-                    TargetType.type_enemy,
-                    best_boss["index"],
-                    "boss",
-                    "boss fight support priority",
-                ))
-            if feint:
-                candidates.append((
-                    "Feint",
-                    feint,
-                    None,
-                    best_boss["member"],
-                    best_boss["owner_id"],
-                    TargetType.type_enemy,
-                    best_boss["index"],
-                    "boss",
-                    "boss fight support priority",
-                ))
-        elif feint and not best_boss:
-            logger.info("Storm Death Duo Death skipped Feint because no living boss exists; Feint is boss-only.")
-
-        if allow_blades and not storm_can_kill:
+        if allow_blades:
             if elemental and sharpen:
                 candidates.append((
                     "Sharpened Elemental Blade",
@@ -193,8 +194,42 @@ class StormDeathDuoDeathSupportCombatProvider(MirrorLakeCombatProvider):
                     "storm",
                     "safe Storm support utility",
                 ))
-        elif storm_can_kill:
-            logger.info("Storm Death Duo Death may pass/use utility: Storm has already published a lethal plan.")
+
+        if storm_can_kill:
+            logger.info(
+                "Storm Death Duo support still considered blade utility even though Storm published a lethal plan; "
+                "duplicate detection prevents wasting exact duplicate blades."
+            )
+
+        if best_boss and allow_traps and not storm_can_kill:
+            if feint and potent:
+                candidates.append((
+                    "Potent Feint",
+                    feint,
+                    potent,
+                    best_boss["member"],
+                    best_boss["owner_id"],
+                    TargetType.type_enemy,
+                    best_boss["index"],
+                    "boss",
+                    "boss support fallback after blade priority",
+                ))
+            if feint:
+                candidates.append((
+                    "Feint",
+                    feint,
+                    None,
+                    best_boss["member"],
+                    best_boss["owner_id"],
+                    TargetType.type_enemy,
+                    best_boss["index"],
+                    "boss",
+                    "boss support fallback after blade priority",
+                ))
+        elif feint and not best_boss:
+            logger.info("Storm Death Duo support skipped Feint because no living boss exists; Feint is boss-only.")
+        elif feint and storm_can_kill:
+            logger.info("Storm Death Duo support saved Feint because Storm has already published a lethal plan.")
 
         if allow_traps and best_enemy and not storm_can_kill:
             if curse:
@@ -263,6 +298,19 @@ class StormDeathDuoDeathSupportCombatProvider(MirrorLakeCombatProvider):
             if duplicate:
                 logger.info(f"Storm Death Duo Death skipped {label}: duplicate={duplicate_reason}.")
                 continue
+            claimed, claim_reason = self.coordinator.claim_support_action(
+                round_number,
+                label,
+                owner_id,
+                card.get("template_id"),
+                enchant.get("template_id") if enchant else 0,
+            )
+            if not claimed:
+                logger.info(
+                    f"Storm Death Duo Death skipped {label}: {claim_reason}. "
+                    "Trying the next useful support card so multiple support wizards do not waste the same blade."
+                )
+                continue
             self._remember_action(label, owner_id, card, enchant, round_number)
             if target_type != TargetType.type_enemies:
                 support_plan = await self._support_action_effects(label, card, enchant, owner_id)
@@ -271,7 +319,8 @@ class StormDeathDuoDeathSupportCombatProvider(MirrorLakeCombatProvider):
                     f"Storm Death Duo published Death planned action: round={round_number}, "
                     f"action={support_plan}, counted_by_storm_this_round="
                     f"{self.coordinator.death_support_resolves_before_storm}, "
-                    f"resolution_reason={self.coordinator.death_resolution_reason}"
+                    f"resolution_reason={self.coordinator.death_resolution_reason}, "
+                    f"claim_reason={claim_reason}"
                 )
             logger.info(
                 f"Storm Death Duo Death selected {label}; target={target_type.name}({target_index}), "
@@ -403,6 +452,13 @@ class StormDeathDuoStormHitterCombatProvider(MirrorLakeStormHitterCombatProvider
         try:
             priority = await self._build_priority(round_number)
             if await self._is_pass_only_priority(priority):
+                setup_fallback = await self._storm_setup_fallback(
+                    round_number,
+                    "inherited Storm hitter priority was pass-only",
+                )
+                if setup_fallback is not None:
+                    self._pass_streak = 0
+                    return setup_fallback
                 progress = await self._progress_aoe_if_needed(round_number)
                 if progress is not None:
                     self._pass_streak = 0
@@ -419,7 +475,11 @@ class StormDeathDuoStormHitterCombatProvider(MirrorLakeStormHitterCombatProvider
             return priority
         except Exception:
             logger.exception("Storm Death Duo Storm hitter decision failed; passing safely.")
-            return self._priority(None)
+            fallback = await self._storm_setup_fallback(
+                round_number,
+                "Storm hitter decision raised before selecting a card",
+            )
+            return fallback or self._priority(None)
 
     async def _cards(self, castable: bool) -> List[Dict[str, Any]]:
         cards = await super()._cards(castable)
@@ -496,6 +556,72 @@ class StormDeathDuoStormHitterCombatProvider(MirrorLakeStormHitterCombatProvider
                 return False
         return True
 
+    async def _storm_setup_fallback(self, round_number: int, reason: str) -> Optional[PriorityLine]:
+        caster = await self._safe_call(self.combat.get_client_member, None)
+        if caster is None:
+            logger.info(f"Storm Death Duo Storm setup fallback unavailable: caster unreadable; reason={reason}.")
+            return None
+
+        castable = await self._cards(castable=True)
+        hand = await self._cards(castable=False)
+        caster_owner_id = await self._member_owner_id(caster, -1)
+        sharpen = self._first_card(castable, {"Sharpened Blade", "Sharpened"})
+        stormblades = self._matching_cards(castable, {"Stormblade", "Storm Blade"}, allow_contains=True)
+        galvanic_field = self._first_card(castable, {"Galvanic Field"}, allow_contains=True)
+
+        blade_candidates = []
+        if sharpen:
+            for stormblade in stormblades:
+                blade_candidates.append(("Sharpened Stormblade", stormblade, sharpen))
+        for stormblade in stormblades:
+            blade_candidates.append(("Stormblade", stormblade, None))
+
+        logger.info(
+            f"Storm Death Duo Storm setup fallback check: reason={reason}, "
+            f"hand={[card['name'] for card in hand]}, castables={[card['name'] for card in castable]}, "
+            f"blade_candidates={[label for label, _, _ in blade_candidates]}, "
+            f"galvanic_castable={galvanic_field is not None}."
+        )
+
+        for label, base, enchant in blade_candidates:
+            duplicate, duplicate_reason = await self._duplicate_effect(
+                label,
+                caster,
+                caster_owner_id,
+                base,
+                enchant,
+                round_number,
+            )
+            if duplicate:
+                logger.info(f"Storm Death Duo Storm setup fallback skipped {label}: {duplicate_reason}.")
+                continue
+            self._remember_action(label, caster_owner_id, base, enchant, round_number)
+            logger.warning(
+                f"Storm Death Duo Storm setup fallback selected {label} instead of passing; "
+                f"reason={reason}, stack_reason={duplicate_reason}."
+            )
+            return self._priority(self._named_action(base, TargetType.type_self, enchant_card=enchant))
+
+        if galvanic_field is not None:
+            duplicate, duplicate_reason = await self._duplicate_effect(
+                "Galvanic Field",
+                caster,
+                caster_owner_id,
+                galvanic_field,
+                None,
+                round_number,
+            )
+            if not duplicate:
+                self._remember_action("Galvanic Field", caster_owner_id, galvanic_field, None, round_number)
+                logger.warning(
+                    f"Storm Death Duo Storm setup fallback selected Galvanic Field instead of passing; "
+                    f"reason={reason}, active_effect_reason={duplicate_reason}."
+                )
+                return self._priority(self._named_action(galvanic_field, TargetType.type_self))
+            logger.info(f"Storm Death Duo Storm setup fallback skipped Galvanic Field: {duplicate_reason}.")
+
+        return None
+
     async def _progress_aoe_if_needed(self, round_number: int) -> Optional[PriorityLine]:
         if not self._allow_progress_aoe():
             logger.info("Storm Death Duo progress AoE disabled by profile setting.")
@@ -509,6 +635,14 @@ class StormDeathDuoStormHitterCombatProvider(MirrorLakeStormHitterCombatProvider
 
         enemies = await self._enemy_state()
         living = [enemy for enemy in enemies if enemy["health"] > 0]
+        bosses = [enemy for enemy in living if enemy["is_boss"]]
+        if bosses:
+            logger.info(
+                f"Storm Death Duo progress AoE blocked: living boss targets remain="
+                f"{[boss['name'] for boss in bosses]}. Storm will keep setting up instead of using "
+                "a nonlethal progress hit into a boss."
+            )
+            return None
         castable = await self._cards(castable=True)
         hand = await self._cards(castable=False)
         tempest = self._first_card(castable, {"Tempest"}, allow_contains=True, side_board=False)
@@ -585,6 +719,21 @@ class StormDeathDuoStormHitterCombatProvider(MirrorLakeStormHitterCombatProvider
         living = [enemy for enemy in enemies if enemy["health"] > 0]
         if not living:
             return None
+        bosses = [enemy for enemy in living if enemy["is_boss"]]
+        if bosses:
+            logger.info(
+                f"Storm Death Duo Storm failure fallback withheld: living boss targets remain="
+                f"{[boss['name'] for boss in bosses]}. A failed setup action may pass, but it will not "
+                "fall through into a nonlethal boss hit."
+            )
+            return None
+        if not self._allow_progress_aoe() or round_number < self._max_setup_rounds():
+            logger.info(
+                f"Storm Death Duo Storm failure fallback withheld: progress_aoe_enabled="
+                f"{self._allow_progress_aoe()}, round={round_number}, "
+                f"max_setup_rounds={self._max_setup_rounds()}."
+            )
+            return None
         castable = await self._cards(castable=True)
         mass_storm_prism = self._first_card(castable, {"Mass Storm Prism"})
         storm_prism = self._first_card(castable, {"Storm Prism"})
@@ -611,3 +760,359 @@ class StormDeathDuoStormHitterCombatProvider(MirrorLakeStormHitterCombatProvider
             )
             return None
         return self._named_action(selected, TargetType.type_enemies)
+
+
+class SimpleDeathLifeStormSupportCombatProvider(StormDeathDuoDeathSupportCombatProvider):
+    def __init__(
+        self,
+        role: str,
+        cast_time: float = 0.2,
+        coordinator: Optional[StormDeathDuoRoundCoordinator] = None,
+    ):
+        super().__init__(cast_time, coordinator or StormDeathDuoRoundCoordinator())
+        self.role = role
+        self._blade_done = False
+        self._feint_done = False
+
+    async def get_relative_round(self, round_number: int) -> Optional[PriorityLine]:
+        try:
+            return await self._build_simple_priority(round_number)
+        except Exception:
+            logger.exception(f"Simple DLS {self.role} support decision failed; passing safely.")
+            return self._priority(None)
+
+    async def _build_simple_priority(self, round_number: int) -> PriorityLine:
+        allies = await self._safe_call(self.combat.get_allies, [])
+        enemies = await self._enemy_state()
+        living = [enemy for enemy in enemies if enemy["health"] > 0]
+        bosses = [enemy for enemy in living if enemy["is_boss"]]
+        is_boss_fight = bool(bosses)
+        castable = await self._cards(castable=True)
+        hand = await self._cards(castable=False)
+
+        logger.info(
+            f"Simple DLS {self.role} state: round={round_number}, boss_fight={is_boss_fight}, "
+            f"allies={await self._readable_allies(allies)}, enemies={self._readable_enemies(enemies)}, "
+            f"hand={[card['name'] for card in hand]}, castables={[card['name'] for card in castable]}, "
+            f"blade_done={self._blade_done}, feint_done={self._feint_done}."
+        )
+
+        if len(allies) < 2:
+            logger.info(
+                f"Simple DLS {self.role} waiting: expected both other clients in combat before acting; "
+                f"ally_count={len(allies)}."
+            )
+            return self._priority(None)
+
+        storm_selection = await self._select_storm_ally(allies)
+        if storm_selection is None:
+            logger.warning(
+                f"Simple DLS {self.role} support could not resolve Storm ally; passing to avoid wrong target. "
+                f"allies={await self._readable_allies(allies)}."
+            )
+            return self._priority(None)
+
+        storm, storm_ally_index, storm_owner_id, storm_reason = storm_selection
+        best_boss = max(bosses, key=lambda enemy: (enemy["health"], -enemy["index"]), default=None)
+        sharpen = self._first_card(castable, {"Sharpened Blade", "Sharpened"})
+        potent = self._first_card(castable, {"Potent Trap", "Potent"})
+        elemental = self._first_card(castable, {"Elemental Blade", "Tri Blade", "TriBlade"}, allow_contains=True)
+        feint = self._first_card(castable, {"Feint"}, allow_contains=True)
+
+        if not self._blade_done:
+            if self.role == "death":
+                if elemental and sharpen:
+                    return await self._select_support_action(
+                        round_number,
+                        "Sharpened Elemental Blade",
+                        elemental,
+                        sharpen,
+                        storm,
+                        storm_owner_id,
+                        TargetType.type_ally,
+                        storm_ally_index,
+                        f"Death first action; Storm target reason={storm_reason}",
+                        mark_blade=True,
+                    )
+                logger.info(
+                    "Simple DLS Death waiting for Sharpened Blade + Elemental Blade before first support action."
+                )
+                return self._priority(None)
+
+            if self.role == "life":
+                if elemental:
+                    return await self._select_support_action(
+                        round_number,
+                        "Elemental Blade",
+                        elemental,
+                        None,
+                        storm,
+                        storm_owner_id,
+                        TargetType.type_ally,
+                        storm_ally_index,
+                        f"Life first action; Storm target reason={storm_reason}",
+                        mark_blade=True,
+                    )
+                logger.info("Simple DLS Life waiting for normal Elemental Blade before first support action.")
+                return self._priority(None)
+
+        if is_boss_fight and not self._feint_done:
+            if best_boss is None:
+                logger.info(f"Simple DLS {self.role} waiting: boss fight expected but no boss target is readable.")
+                return self._priority(None)
+
+            if self.role == "death":
+                if feint and potent:
+                    return await self._select_support_action(
+                        round_number,
+                        "Potent Feint",
+                        feint,
+                        potent,
+                        best_boss["member"],
+                        best_boss["owner_id"],
+                        TargetType.type_enemy,
+                        best_boss["index"],
+                        "Death second boss action: Potent Trap enhanced Feint on boss",
+                        mark_feint=True,
+                    )
+                logger.info("Simple DLS Death waiting for Feint + Potent Trap for boss round-two support.")
+                return self._priority(None)
+
+            if self.role == "life":
+                if feint:
+                    return await self._select_support_action(
+                        round_number,
+                        "Feint",
+                        feint,
+                        None,
+                        best_boss["member"],
+                        best_boss["owner_id"],
+                        TargetType.type_enemy,
+                        best_boss["index"],
+                        "Life second boss action: normal Feint on boss",
+                        mark_feint=True,
+                    )
+                logger.info("Simple DLS Life waiting for normal Feint for boss round-two support.")
+                return self._priority(None)
+
+        logger.info(
+            f"Simple DLS {self.role} passing: scripted actions are complete or required cards are unavailable."
+        )
+        return self._priority(None)
+
+    async def _select_support_action(
+        self,
+        round_number: int,
+        label: str,
+        base: Dict[str, Any],
+        enchant: Optional[Dict[str, Any]],
+        target,
+        target_owner_id: int,
+        target_type: TargetType,
+        target_index: Optional[int],
+        reason: str,
+        mark_blade: bool = False,
+        mark_feint: bool = False,
+    ) -> PriorityLine:
+        duplicate, duplicate_reason = await self._duplicate_effect(
+            label,
+            target,
+            target_owner_id,
+            base,
+            enchant,
+            round_number,
+        )
+        if duplicate:
+            logger.info(
+                f"Simple DLS {self.role} skipped {label}: {duplicate_reason}; marking phase complete."
+            )
+            if mark_blade:
+                self._blade_done = True
+            if mark_feint:
+                self._feint_done = True
+            return self._priority(None)
+
+        self._remember_action(label, target_owner_id, base, enchant, round_number)
+        if mark_blade:
+            self._blade_done = True
+        if mark_feint:
+            self._feint_done = True
+
+        logger.info(
+            f"Simple DLS {self.role} selected {label}; target={target_type.name}({target_index}), "
+            f"reason={reason}, duplicate_check={duplicate_reason}."
+        )
+        return self._priority(self._named_action(base, target_type, target_index, enchant_card=enchant))
+
+
+class SimpleDeathLifeStormStormHitterCombatProvider(MirrorLakeCombatProvider):
+    def __init__(
+        self,
+        cast_time: float = 0.2,
+        coordinator: Optional[StormDeathDuoRoundCoordinator] = None,
+    ):
+        super().__init__(cast_time, coordinator or StormDeathDuoRoundCoordinator())
+        self._stormblade_done = False
+        self._hit_selected = False
+        self._last_enemy_roster: Optional[Tuple[int, ...]] = None
+        self._last_enemy_roster_change_round = -999
+
+    async def get_relative_round(self, round_number: int) -> Optional[PriorityLine]:
+        try:
+            return await self._build_simple_priority(round_number)
+        except Exception:
+            logger.exception("Simple DLS Storm hitter decision failed; passing safely.")
+            return self._priority(None)
+
+    async def _build_simple_priority(self, round_number: int) -> PriorityLine:
+        allies = await self._safe_call(self.combat.get_allies, [])
+        enemies = await self._enemy_state()
+        living = [enemy for enemy in enemies if enemy["health"] > 0]
+        bosses = [enemy for enemy in living if enemy["is_boss"]]
+        is_boss_fight = bool(bosses)
+        castable = await self._cards(castable=True)
+        hand = await self._cards(castable=False)
+
+        logger.info(
+            f"Simple DLS Storm state: round={round_number}, boss_fight={is_boss_fight}, "
+            f"ally_count={len(allies)}, enemies={self._readable_enemies(enemies)}, "
+            f"hand={[card['name'] for card in hand]}, castables={[card['name'] for card in castable]}, "
+            f"stormblade_done={self._stormblade_done}, hit_selected={self._hit_selected}."
+        )
+
+        if len(allies) < 2:
+            logger.info(
+                f"Simple DLS Storm waiting: expected Death and Life in combat before Storm acts; "
+                f"ally_count={len(allies)}."
+            )
+            return self._priority(None)
+
+        epic = self._first_card(castable, {"Epic"})
+        sharpen = self._first_card(castable, {"Sharpened Blade", "Sharpened"})
+        stormblade = self._first_card(castable, {"Stormblade", "Storm Blade", "Pet - Stormblade"}, allow_contains=True)
+        tempest = self._first_card(castable, {"Tempest"}, allow_contains=True, side_board=False)
+        storm_lord = self._first_card(castable, {"Storm Lord"}, allow_contains=True)
+
+        if is_boss_fight and not self._stormblade_done:
+            if stormblade and sharpen:
+                caster = await self._safe_call(self.combat.get_client_member, None)
+                caster_owner_id = await self._member_owner_id(caster, -1) if caster is not None else -1
+                if caster is not None:
+                    duplicate, duplicate_reason = await self._duplicate_effect(
+                        "Sharpened Stormblade",
+                        caster,
+                        caster_owner_id,
+                        stormblade,
+                        sharpen,
+                        round_number,
+                    )
+                    if duplicate:
+                        self._stormblade_done = True
+                        logger.info(
+                            f"Simple DLS Storm skipped Sharpened Stormblade because it is already active/planned: "
+                            f"{duplicate_reason}."
+                        )
+                    else:
+                        self._remember_action("Sharpened Stormblade", caster_owner_id, stormblade, sharpen, round_number)
+                        self._stormblade_done = True
+                        logger.info(
+                            f"Simple DLS Storm selected Sharpened Stormblade on self; "
+                            f"duplicate_check={duplicate_reason}."
+                        )
+                        return self._priority(
+                            self._named_action(stormblade, TargetType.type_self, enchant_card=sharpen)
+                        )
+            else:
+                logger.info(
+                    "Simple DLS Storm waiting for Sharpened Blade + Stormblade before boss hit round."
+                )
+                return self._priority(None)
+
+        if self._hit_selected:
+            logger.info("Simple DLS Storm passing: scripted hit has already been selected.")
+            return self._priority(None)
+
+        roster_hold_reason = await self._roster_hold_reason(round_number, living)
+        if roster_hold_reason is not None:
+            logger.info(
+                f"Simple DLS Storm holding hit: {roster_hold_reason}. "
+                "This prevents Tempest/Storm Lord from firing while a nearby enemy may still be pending entry."
+            )
+            return self._priority(None)
+
+        if is_boss_fight:
+            hit = storm_lord or tempest
+            hit_label = "Storm Lord" if storm_lord else "Tempest" if tempest else None
+        else:
+            hit = tempest
+            hit_label = "Tempest"
+
+        if hit is None:
+            logger.info(
+                f"Simple DLS Storm waiting: required hit is not castable. "
+                f"boss_fight={is_boss_fight}, StormLord_castable={storm_lord is not None}, "
+                f"Tempest_castable={tempest is not None}."
+            )
+            return self._priority(None)
+
+        enchant = None
+        if not hit["enchanted"]:
+            if epic is None:
+                logger.info(
+                    f"Simple DLS Storm waiting: {hit_label} is castable but Epic is not castable, "
+                    "and this profile requires Epic-enhanced hits."
+                )
+                return self._priority(None)
+            enchant = epic
+
+        self._hit_selected = True
+        logger.info(
+            f"Simple DLS Storm selected Epic-enhanced {hit_label}; boss_fight={is_boss_fight}, "
+            f"card_already_enchanted={hit['enchanted']}, enchant_used={enchant['name'] if enchant else 'existing enchant'}."
+        )
+        return self._priority(self._named_action(hit, TargetType.type_enemies, enchant_card=enchant))
+
+    async def _roster_hold_reason(self, round_number: int, living: List[Dict[str, Any]]) -> Optional[str]:
+        living_roster = tuple(sorted(enemy["owner_id"] for enemy in living))
+        if self._last_enemy_roster != living_roster:
+            logger.info(
+                f"Simple DLS Storm enemy roster changed: previous={self._last_enemy_roster}, "
+                f"current={living_roster}, round={round_number}, enemies={self._readable_enemies(living)}."
+            )
+            self._last_enemy_roster = living_roster
+            self._last_enemy_roster_change_round = round_number
+
+        if len(living) >= 4:
+            logger.info(
+                f"Simple DLS Storm has full enemy roster count={len(living)}; "
+                "not holding Tempest/Storm Lord for pending enemies."
+            )
+            return None
+
+        if round_number <= 0:
+            await asyncio.sleep(1.0)
+            refreshed_enemies = await self._enemy_state()
+            refreshed_living = [enemy for enemy in refreshed_enemies if enemy["health"] > 0]
+            refreshed_roster = tuple(sorted(enemy["owner_id"] for enemy in refreshed_living))
+            if refreshed_roster != living_roster:
+                logger.info(
+                    f"Simple DLS Storm first-round roster changed during short same-turn wait: "
+                    f"before={living_roster}, after={refreshed_roster}, enemies={self._readable_enemies(refreshed_living)}. "
+                    "Continuing this turn with the refreshed roster instead of passing a full round."
+                )
+                self._last_enemy_roster = refreshed_roster
+                self._last_enemy_roster_change_round = round_number
+                return None
+
+            logger.info(
+                f"Simple DLS Storm first-round roster stayed stable at count={len(refreshed_living)} "
+                "after short same-turn wait; treating as complete and allowing hit."
+            )
+            self._last_enemy_roster = refreshed_roster
+            return None
+        if round_number - self._last_enemy_roster_change_round < 1:
+            return (
+                f"enemy roster changed in round {self._last_enemy_roster_change_round}; waiting one round "
+                "for combat membership to stabilize"
+            )
+        return None

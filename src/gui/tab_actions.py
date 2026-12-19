@@ -17,8 +17,12 @@ def _make_toggle_btn(ctx, play_tooltip, kill_tooltip, execute_cb, kill_cb, actio
     btn.setStyleSheet(ctx.icon_btn_style)
     btn.setToolTip(play_tooltip)
     btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    btn.setAutoDefault(False)
+    btn.setDefault(False)
 
     def _toggle():
+        btn.clearFocus()
         if _running[0]:
             kill_cb()
         else:

@@ -1,0 +1,18 @@
+# Sister Sanderson three-client scripted farm profile.
+# p1 = Death support, p2 = Storm hitter, p3 = Life support.
+# Use the matching Bot-tab script for deterministic p1 -> p3 -> p2 combat entry.
+# Round 3 adds Death Balanceblade and Life Star Blade while Storm deliberately passes.
+# Sirens survivors receive Death Attenuate and Life Balanceblade before Storm uses Stormzilla.
+# After every fight, all clients exit and collect outside health wisps until current HP equals max HP.
+
+### p1
+# deimos_profile: Sister Sanderson Death Support
+pass
+
+### p2
+# deimos_profile: Sister Sanderson Storm Hitter
+pass
+
+### p3
+# deimos_profile: Sister Sanderson Life Support
+pass

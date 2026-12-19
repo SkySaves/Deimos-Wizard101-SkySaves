@@ -36,6 +36,7 @@ from src.mirror_lake_combat import (
     verify_mirror_lake_baobab_marks,
 )
 from src.waterworks_bot import run_waterworks_duo_farm
+from src.sister_sanderson_bot import run_sister_sanderson_trio_farm
 
 from loguru import logger
 
@@ -1556,6 +1557,12 @@ class VM:
                 logger.info("Starting isolated Waterworks Duo Farm route runner.")
                 if not await run_waterworks_duo_farm(self._clients):
                     logger.error("Waterworks Duo Farm stopped after a bounded route failure.")
+                    self.kill()
+                    return
+            case "sister_sanderson_run":
+                logger.info("Starting isolated Sister Sanderson Trio Farm runner.")
+                if not await run_sister_sanderson_trio_farm(self._clients):
+                    logger.error("Sister Sanderson Trio Farm stopped after a bounded route failure.")
                     self.kill()
                     return
             case "waitfor":

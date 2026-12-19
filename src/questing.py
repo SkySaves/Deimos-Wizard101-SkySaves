@@ -2259,7 +2259,20 @@ class Quester():
                 if await proxy_leader_client.zone_name() != zone_before_teleport or detected_dungeon:
                     logger.debug('leader zone changed or interactible reached - syncing all clients')
                     try:
-                        await asyncio.gather(*[self.move_to(c, leader_client_objective_xyz, leader_client=self.current_leader_client) for c in followup_teleport_clients])
+                        if hitting_client:
+                            ordered_sync_clients = sorted(
+                                followup_teleport_clients,
+                                key=lambda client: (hitting_client in client.title, client.title),
+                            )
+                            logger.debug(
+                                'Defeat quest ordered sync with hitter last: '
+                                + ', '.join(client.title for client in ordered_sync_clients)
+                            )
+                            for c in ordered_sync_clients:
+                                await self.move_to(c, leader_client_objective_xyz, leader_client=self.current_leader_client)
+                                await asyncio.sleep(0.15)
+                        else:
+                            await asyncio.gather(*[self.move_to(c, leader_client_objective_xyz, leader_client=self.current_leader_client) for c in followup_teleport_clients])
                     except:
                         print(traceback.print_exc())
 
@@ -2531,7 +2544,22 @@ class Quester():
                 await asyncio.gather(*[auto_pet(c, ignore_pet_level_up, play_dance_game, questing=True) for c in self.clients])
 
     async def leader_wait_for_free(self, p: Client):
+        stale_detect_since = None
         while not await is_free_leader_questing(p):
+            if p.entity_detect_combat_status and not await p.in_battle():
+                if stale_detect_since is None:
+                    stale_detect_since = time.time()
+                elif time.time() - stale_detect_since > 12.0:
+                    logger.warning(
+                        f'Questing - clearing stale combat-detect state for {p.title}: '
+                        'client is not actually in battle after bounded wait.'
+                    )
+                    p.entity_detect_combat_status = False
+                    p.just_entered_combat = None
+                    p.just_left_combat = False
+                    stale_detect_since = None
+            else:
+                stale_detect_since = None
             await asyncio.sleep(.1)
 
     # TODO: Slay the beast

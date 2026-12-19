@@ -25,9 +25,15 @@ from src.storm_death_duo_combat import (
     DEATH_QUESTING_DEATH_PROFILE_NAME,
     DEATH_QUESTING_STORM_CARRY_PROFILE_NAME,
     DEATH_QUESTING_STORM_PROFILE_NAME,
+    SIMPLE_DEATH_LIFE_STORM_CARRY_PROFILE_NAME,
+    SIMPLE_DLS_DEATH_PROFILE_NAME,
+    SIMPLE_DLS_LIFE_PROFILE_NAME,
+    SIMPLE_DLS_STORM_PROFILE_NAME,
     STORM_DEATH_DEATH_PROFILE_NAME,
     STORM_DEATH_DUO_PROFILE_NAME,
     STORM_DEATH_STORM_PROFILE_NAME,
+    SimpleDeathLifeStormStormHitterCombatProvider,
+    SimpleDeathLifeStormSupportCombatProvider,
     StormDeathDuoDeathSupportCombatProvider,
     StormDeathDuoRoundCoordinator,
     StormDeathDuoStormHitterCombatProvider,
@@ -39,6 +45,14 @@ from src.waterworks_combat import (
     WaterworksDeathSupportCombatProvider,
     WaterworksRoundCoordinator,
     WaterworksStormHitterCombatProvider,
+)
+from src.sister_sanderson_combat import (
+    SISTER_SANDERSON_DEATH_PROFILE_NAME,
+    SISTER_SANDERSON_LIFE_PROFILE_NAME,
+    SISTER_SANDERSON_STORM_PROFILE_NAME,
+    SISTER_SANDERSON_TRIO_PROFILE_NAME,
+    SisterSandersonStormCombatProvider,
+    SisterSandersonSupportCombatProvider,
 )
 # from wizwalker.client import Client
 
@@ -142,6 +156,12 @@ def parse_combat_profile_options(config_data: str) -> Dict[str, Any]:
         return profile_options
     if config_data.strip().casefold() == DEATH_LIFE_QUESTING_STORM_CARRY_PROFILE_NAME.casefold():
         profile_options["deimos_profile"] = DEATH_LIFE_QUESTING_STORM_CARRY_PROFILE_NAME
+        return profile_options
+    if config_data.strip().casefold() == SIMPLE_DEATH_LIFE_STORM_CARRY_PROFILE_NAME.casefold():
+        profile_options["deimos_profile"] = SIMPLE_DEATH_LIFE_STORM_CARRY_PROFILE_NAME
+        return profile_options
+    if config_data.strip().casefold() == SISTER_SANDERSON_TRIO_PROFILE_NAME.casefold():
+        profile_options["deimos_profile"] = SISTER_SANDERSON_TRIO_PROFILE_NAME
         return profile_options
 
     for line in config_data.splitlines():
@@ -325,6 +345,30 @@ def is_death_life_questing_storm_hitter_profile(client: Client) -> bool:
 
 def is_death_life_questing_life_support_profile(client: Client) -> bool:
     return getattr(client, "combat_profile_name", "").strip().casefold() == DEATH_LIFE_QUESTING_LIFE_PROFILE_NAME.casefold()
+
+
+def is_simple_dls_death_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == SIMPLE_DLS_DEATH_PROFILE_NAME.casefold()
+
+
+def is_simple_dls_storm_hitter_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == SIMPLE_DLS_STORM_PROFILE_NAME.casefold()
+
+
+def is_simple_dls_life_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == SIMPLE_DLS_LIFE_PROFILE_NAME.casefold()
+
+
+def is_sister_sanderson_death_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == SISTER_SANDERSON_DEATH_PROFILE_NAME.casefold()
+
+
+def is_sister_sanderson_storm_hitter_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == SISTER_SANDERSON_STORM_PROFILE_NAME.casefold()
+
+
+def is_sister_sanderson_life_support_profile(client: Client) -> bool:
+    return getattr(client, "combat_profile_name", "").strip().casefold() == SISTER_SANDERSON_LIFE_PROFILE_NAME.casefold()
 
 
 class StrCombatConfigProvider(CombatConfigProvider):
@@ -1692,6 +1736,30 @@ def combat_config_provider_for_client(
         )
         return StrCombatConfigProvider("pass")
 
+    if getattr(client, "combat_profile_name", "").strip().casefold() == SIMPLE_DEATH_LIFE_STORM_CARRY_PROFILE_NAME.casefold():
+        if client.title.casefold() == "p1":
+            return SimpleDeathLifeStormSupportCombatProvider("death", coordinator=storm_death_coordinator)
+        if client.title.casefold() == "p2":
+            return SimpleDeathLifeStormStormHitterCombatProvider(coordinator=storm_death_coordinator)
+        if client.title.casefold() == "p3":
+            return SimpleDeathLifeStormSupportCombatProvider("life", coordinator=storm_death_coordinator)
+        logger.warning(
+            f"Death Life Storm Simple Carry Combat has no role for client {client.title}; using pass-only combat."
+        )
+        return StrCombatConfigProvider("pass")
+
+    if getattr(client, "combat_profile_name", "").strip().casefold() == SISTER_SANDERSON_TRIO_PROFILE_NAME.casefold():
+        if client.title.casefold() == "p1":
+            return SisterSandersonSupportCombatProvider("death")
+        if client.title.casefold() == "p2":
+            return SisterSandersonStormCombatProvider()
+        if client.title.casefold() == "p3":
+            return SisterSandersonSupportCombatProvider("life")
+        logger.warning(
+            f"Sister Sanderson Trio Farm has no role for client {client.title}; using pass-only combat."
+        )
+        return StrCombatConfigProvider("pass")
+
     if is_waterworks_storm_hitter_profile(client):
         return WaterworksStormHitterCombatProvider(coordinator=waterworks_coordinator)
 
@@ -1718,6 +1786,24 @@ def combat_config_provider_for_client(
 
     if is_death_life_questing_life_support_profile(client):
         return StormDeathDuoDeathSupportCombatProvider(coordinator=storm_death_coordinator)
+
+    if is_simple_dls_death_support_profile(client):
+        return SimpleDeathLifeStormSupportCombatProvider("death", coordinator=storm_death_coordinator)
+
+    if is_simple_dls_storm_hitter_profile(client):
+        return SimpleDeathLifeStormStormHitterCombatProvider(coordinator=storm_death_coordinator)
+
+    if is_simple_dls_life_support_profile(client):
+        return SimpleDeathLifeStormSupportCombatProvider("life", coordinator=storm_death_coordinator)
+
+    if is_sister_sanderson_death_support_profile(client):
+        return SisterSandersonSupportCombatProvider("death")
+
+    if is_sister_sanderson_storm_hitter_profile(client):
+        return SisterSandersonStormCombatProvider()
+
+    if is_sister_sanderson_life_support_profile(client):
+        return SisterSandersonSupportCombatProvider("life")
 
     if is_storm_level_130_rusher_profile(client):
         return StormLevel130RusherCombatProvider(client.combat_config)

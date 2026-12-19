@@ -1,0 +1,4 @@
+# Storm side of Death Life Storm Simple Carry Combat.
+# Storm waits for Death and Life, blades on boss fights, then uses Epic-enhanced AoE hits.
+# deimos_profile: Death Life Storm Simple Carry Storm Hitter
+pass

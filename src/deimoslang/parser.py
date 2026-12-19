@@ -1247,6 +1247,10 @@ class Parser:
                 result.kind = CommandKind.waterworks_run
                 self.i += 1
                 self.end_line()
+            case TokenKind.command_sister_sanderson_run:
+                result.kind = CommandKind.sister_sanderson_run
+                self.i += 1
+                self.end_line()
             case TokenKind.command_tozone:
                 result.kind = CommandKind.tozone
                 self.i += 1

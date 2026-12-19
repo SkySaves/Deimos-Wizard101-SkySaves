@@ -1,0 +1,6 @@
+# Sister Sanderson p3 Life support profile.
+# Round 1 Feint; round 2 Sharpened Elemental Blade; round 3 Star Blade on Storm.
+# Hold during Sirens, then cast Balanceblade on Storm before Storm uses Stormzilla if an enemy survives.
+# The combined Sister Sanderson Trio Farm profile is recommended for the dedicated bot.
+# deimos_profile: Sister Sanderson Life Support
+pass

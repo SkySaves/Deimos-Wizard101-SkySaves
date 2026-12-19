@@ -1,0 +1,5 @@
+# Sister Sanderson p2 Storm hitter profile.
+# Sharpened Stormblade, regular Stormblade, one preparation pass, Epic Sirens, then Epic Stormzilla cleanup.
+# The combined Sister Sanderson Trio Farm profile is recommended for the dedicated bot.
+# deimos_profile: Sister Sanderson Storm Hitter
+pass

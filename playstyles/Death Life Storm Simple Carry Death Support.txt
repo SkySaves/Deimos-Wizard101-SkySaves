@@ -1,0 +1,4 @@
+# Death side of Death Life Storm Simple Carry Combat.
+# Death supports Storm with Sharpened Elemental Blade, then Potent Feint on boss fights.
+# deimos_profile: Death Life Storm Simple Carry Death Support
+pass

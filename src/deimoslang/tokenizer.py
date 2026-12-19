@@ -104,6 +104,7 @@ class TokenKind(Enum):
     command_move_cursor_window = auto() 
     command_duofight = auto()
     command_waterworks_run = auto()
+    command_sister_sanderson_run = auto()
 
     # command expressions
     command_expr_window_visible = auto()
@@ -524,6 +525,8 @@ class Tokenizer:
                                         put_simple(TokenKind.command_duofight, full)
                                     case "waterworksrun" | "waterworksduo":
                                         put_simple(TokenKind.command_waterworks_run, full)
+                                    case "sistersandersonrun" | "sandersonrun" | "sistertrio":
+                                        put_simple(TokenKind.command_sister_sanderson_run, full)
 
                                     # expression commands
                                     case "contains":

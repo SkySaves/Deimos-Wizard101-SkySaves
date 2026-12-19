@@ -1,0 +1,27 @@
+# Simple three-client combat style for Death + Life supporting a Storm hitter.
+# p1 is Death support/questing.
+# p2 is Storm hitter/carry.
+# p3 is Life support/questing.
+#
+# Minion fights:
+# - Wait for all three clients.
+# - Death casts Sharpened Elemental Blade on Storm.
+# - Life casts regular Elemental Blade on Storm.
+# - Storm casts Epic-enhanced Tempest.
+#
+# Boss fights:
+# - Wait for all three clients.
+# - Round/setup 1: Death Sharpened Elemental Blade, Life regular Elemental Blade, Storm Sharpened Stormblade.
+# - Round/setup 2: Death Potent Feint on boss, Life regular Feint on boss, Storm Epic Storm Lord if castable else Epic Tempest.
+
+### p1
+# deimos_profile: Death Life Storm Simple Carry Death Support
+pass
+
+### p2
+# deimos_profile: Death Life Storm Simple Carry Storm Hitter
+pass
+
+### p3
+# deimos_profile: Death Life Storm Simple Carry Life Support
+pass

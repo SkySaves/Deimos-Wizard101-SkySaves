@@ -1,0 +1,7 @@
+# Sister Sanderson p1 Death support profile.
+# Round 1 Potent Feint; round 2 Sharpened Dark Tribute; round 3 Balanceblade on Storm.
+# Hold during Sirens, then cast Attenuate on the best survivor before Storm uses Stormzilla.
+# The client currently exposes Dark Tribute under its internal card name, Dark Pact; both names are supported.
+# The combined Sister Sanderson Trio Farm profile is recommended for the dedicated bot.
+# deimos_profile: Sister Sanderson Death Support
+pass

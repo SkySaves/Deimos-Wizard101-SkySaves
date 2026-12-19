@@ -47,9 +47,13 @@ from src.config_combat import (
 	default_config,
 	apply_combat_profile_options,
 	combat_config_provider_for_client,
+	DEATH_LIFE_QUESTING_STORM_CARRY_PROFILE_NAME,
+	SIMPLE_DEATH_LIFE_STORM_CARRY_PROFILE_NAME,
 	is_death_life_questing_death_support_profile,
 	is_death_life_questing_life_support_profile,
 	is_death_questing_death_support_profile,
+	is_simple_dls_death_support_profile,
+	is_simple_dls_life_support_profile,
 )
 from typing import List
 
@@ -730,9 +734,31 @@ async def main():
 
 
 	def _is_death_life_questing_support(client: Client) -> bool:
+		profile_name = getattr(client, "combat_profile_name", "").strip().casefold()
+		combined_death_life_profile = profile_name == DEATH_LIFE_QUESTING_STORM_CARRY_PROFILE_NAME.casefold()
+		simple_combined_profile = profile_name == SIMPLE_DEATH_LIFE_STORM_CARRY_PROFILE_NAME.casefold()
+		title = client.title.strip().casefold()
+		p_number_support_fallback = bool(
+			client_to_boost is not None
+			and hitter_client is not None
+			and client_to_boost.strip().casefold() == "p1"
+			and hitter_client.strip().casefold() == "p2"
+			and title == "p3"
+		)
 		return bool(
 			is_death_life_questing_death_support_profile(client)
 			or is_death_life_questing_life_support_profile(client)
+			or is_simple_dls_death_support_profile(client)
+			or is_simple_dls_life_support_profile(client)
+			or (
+				combined_death_life_profile
+				and title in {"p1", "p3"}
+			)
+			or (
+				simple_combined_profile
+				and title in {"p1", "p3"}
+			)
+			or p_number_support_fallback
 		)
 
 
@@ -741,6 +767,40 @@ async def main():
 			is_death_questing_death_support_profile(client)
 			or _is_death_life_questing_support(client)
 		)
+
+
+	def _client_entry_rank(client: Client, leader_client: Client = None, hitter_follow_client: Client = None) -> int:
+		if leader_client is not None and client.process_id == leader_client.process_id:
+			return 0
+		title = client.title.strip().casefold()
+		if title == "p3":
+			return 1
+		if hitter_follow_client is not None and client.process_id == hitter_follow_client.process_id:
+			return 2
+		if title == "p2":
+			return 2
+		return 1
+
+
+	async def _support_join_ready(support_client: Client, *, committed_after: float = 2.25, join_timeout: float = 10.0):
+		if await support_client.in_battle():
+			return True, "support is in battle"
+		if support_client.just_entered_combat is None:
+			return False, "support has not started joining"
+
+		elapsed = time.time() - support_client.just_entered_combat
+		if elapsed >= join_timeout:
+			logger.warning(
+				f'Carry Follow - support {support_client.title} still is not in battle after '
+				f'{elapsed:.1f}s; clearing join state so it can retry before hitter joins.'
+			)
+			support_client.entity_detect_combat_status = False
+			support_client.just_entered_combat = None
+			return False, f"support join timed out after {elapsed:.1f}s; retrying support first"
+		if elapsed >= committed_after:
+			return True, f"support has been joining for {elapsed:.1f}s; treating as committed"
+
+		return False, f"support is still joining; elapsed={elapsed:.1f}s"
 
 
 	def _dialogue_primary_client():
@@ -834,6 +894,7 @@ async def main():
 		last_friend_teleport = 0.0
 		last_join_attempt = 0.0
 		last_wait_log = 0.0
+		leader_stale_combat_since = None
 		leader_support_task = None
 
 		while carry_follow_status:
@@ -883,7 +944,27 @@ async def main():
 
 				leader_zone = await leader_client.zone_name()
 				hitter_zone = await hitter_follow_client.zone_name()
-				leader_in_combat = await leader_client.in_battle() or leader_client.entity_detect_combat_status
+				leader_actual_battle = await leader_client.in_battle()
+				if leader_actual_battle:
+					leader_stale_combat_since = None
+				elif leader_client.entity_detect_combat_status:
+					if leader_stale_combat_since is None:
+						leader_stale_combat_since = time.time()
+					elif time.time() - leader_stale_combat_since > 8.0:
+						_, stale_duel_circle_xyz = await nearest_duel_circle_distance_and_xyz(SprintyClient(leader_client))
+						if stale_duel_circle_xyz is None:
+							logger.warning(
+								f'Carry Follow - clearing stale combat-detect state for {leader_client.title}: '
+								'client is not actually in battle and no duel circle is readable.'
+							)
+							leader_client.entity_detect_combat_status = False
+							leader_client.just_entered_combat = None
+							leader_client.just_left_combat = False
+							leader_stale_combat_since = None
+				else:
+					leader_stale_combat_since = None
+
+				leader_in_combat = leader_actual_battle or leader_client.entity_detect_combat_status
 				if (
 					leader_in_combat
 					and (combat_task is None or combat_task.cancelled())
@@ -930,6 +1011,10 @@ async def main():
 									and await client.zone_name() == leader_zone
 								)
 							]
+							support_clients = sorted(
+								support_clients,
+								key=lambda client: (_client_entry_rank(client, leader_client, hitter_follow_client), client.title),
+							)
 							for support_client in support_clients:
 								if (
 									await is_free(support_client)
@@ -948,17 +1033,20 @@ async def main():
 									except ValueError:
 										support_client.entity_detect_combat_status = False
 										support_client.just_entered_combat = None
-									await asyncio.sleep(1.0)
+									await asyncio.sleep(0.25)
 
-							supports_ready = all(
-								support_client.entity_detect_combat_status or await support_client.in_battle()
-								for support_client in support_clients
-							)
+							supports_ready = True
+							waiting_supports = []
+							for support_client in support_clients:
+								support_ready, support_reason = await _support_join_ready(support_client)
+								if not support_ready:
+									supports_ready = False
+									waiting_supports.append(f'{support_client.title}({support_reason})')
 							if support_clients and not supports_ready:
 								if time.time() - last_wait_log > 3.0:
 									logger.debug(
 										f'Carry Follow - delaying hitter {hitter_follow_client.title}; waiting for supports '
-										f'{[support.title for support in support_clients]} to join first.'
+										f'{waiting_supports} to actually enter combat first.'
 									)
 									last_wait_log = time.time()
 								continue
@@ -991,13 +1079,41 @@ async def main():
 					leader_pos = await leader_client.body.position()
 					hitter_pos = await hitter_follow_client.body.position()
 					distance = calc_Distance(leader_pos, hitter_pos)
-					if distance > 850 and time.time() - last_follow_teleport > 3.0:
+					active_support_clients = [
+						client for client in walker.clients
+						if (
+							client.process_id not in {leader_client.process_id, hitter_follow_client.process_id}
+							and _is_death_life_questing_support(client)
+							and await client.zone_name() == leader_zone
+						)
+					]
+					follow_distance = 1600 if active_support_clients else 850
+					if active_support_clients:
+						if time.time() - last_wait_log > 10.0:
+							logger.debug(
+								f'Carry Follow - not pre-positioning hitter {hitter_follow_client.title} near '
+								f'{leader_client.title}; support order is active and support clients '
+								f'{[support.title for support in active_support_clients]} must be allowed to enter '
+								'combat before hitter. Combat join logic will pull the hitter after supports are in.'
+							)
+							last_wait_log = time.time()
+						continue
+					if distance > follow_distance and time.time() - last_follow_teleport > 3.0:
 						logger.debug(
 							f'Carry Follow - teleporting {hitter_follow_client.title} to '
-							f'{leader_client.title}; distance={round(distance, 1)}.'
+							f'{leader_client.title}; distance={round(distance, 1)}, '
+							f'follow_distance={follow_distance}, support_clients='
+							f'{[support.title for support in active_support_clients]}.'
 						)
 						last_follow_teleport = time.time()
 						await hitter_follow_client.teleport(leader_pos, yaw=await leader_client.body.yaw())
+					elif active_support_clients and distance <= follow_distance and time.time() - last_wait_log > 10.0:
+						logger.debug(
+							f'Carry Follow - holding {hitter_follow_client.title} at distance '
+							f'{round(distance, 1)} from {leader_client.title} so support '
+							f'{[support.title for support in active_support_clients]} can enter combat before hitter.'
+						)
+						last_wait_log = time.time()
 
 			except asyncio.CancelledError:
 				if leader_support_task is not None and not leader_support_task.done():
@@ -1799,6 +1915,10 @@ async def main():
 													and _is_death_life_questing_support(client)
 												)
 											]
+											carry_support_clients = sorted(
+												carry_support_clients,
+												key=lambda client: (_client_entry_rank(client, carry_leader_client, carry_hitter_client), client.title),
+											)
 										none_in_solo_zone = True
 										all_already_in_battle = False
 										ordered_other_clients = other_clients
@@ -1806,7 +1926,7 @@ async def main():
 											ordered_other_clients = sorted(
 												other_clients,
 												key=lambda client: (
-													client.process_id == carry_hitter_client.process_id,
+													_client_entry_rank(client, carry_leader_client, carry_hitter_client),
 													client.title,
 												),
 											)
@@ -1839,15 +1959,18 @@ async def main():
 
 											# if we are the hitter client, we've confirmed that we are the last to teleport, and no one is in a solo zone, or we are not the hitter client, then we can teleport
 											if client_is_hitter_client and carry_support_clients:
-												supports_ready = all(
-													support.entity_detect_combat_status or await support.in_battle()
-													for support in carry_support_clients
-												)
+												supports_ready = True
+												waiting_supports = []
+												for support in carry_support_clients:
+													support_ready, support_reason = await _support_join_ready(support)
+													if not support_ready:
+														supports_ready = False
+														waiting_supports.append(f'{support.title}({support_reason})')
 												if not supports_ready:
 													if time.time() - last_carry_follow_guard_log > 3.0:
 														logger.debug(
 															f'Carry Follow guard - delaying hitter {c.title}; waiting for support clients '
-															f'{[support.title for support in carry_support_clients]} to enter first.'
+															f'{waiting_supports} to actually enter combat first.'
 														)
 														last_carry_follow_guard_log = time.time()
 													continue
@@ -1861,9 +1984,9 @@ async def main():
 													if hitter_client is not None:
 														if all_already_in_battle and hitter_client in c.title:
 															# slight delay to ensure hitter makes it to the circle last
-															await asyncio.sleep(1.0)
+															await asyncio.sleep(0.5)
 														elif _is_death_life_questing_support(c):
-															await asyncio.sleep(1.0)
+															await asyncio.sleep(0.25)
 
 													if await c.zone_name() == await p.zone_name():
 														if not c.entity_detect_combat_status:
@@ -3161,6 +3284,10 @@ async def main():
 								logger.info("This GUI option requires hooks to be active, skipping.")
 								continue
 							if bot_task is not None and not bot_task.cancelled():
+								logger.warning(
+									"GUI KillBot command received; cancelling the active bot task. "
+									"This command is emitted only by the Bot tab's Run/Kill toggle or its explicitly bound action."
+								)
 								bot_task.cancel()
 								logger.debug('Bot Killed')
 								bot_task = None

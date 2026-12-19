@@ -1,0 +1,4 @@
+# Life side of Death Life Storm Simple Carry Combat.
+# Life supports Storm with regular Elemental Blade, then regular Feint on boss fights.
+# deimos_profile: Death Life Storm Simple Carry Life Support
+pass
