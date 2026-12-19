@@ -2092,6 +2092,7 @@ async def main():
 
 	# Track which window handles were launched by us, mapped to account nickname
 	launched_account_map: dict[int, str] = {}
+	launching_accounts: list[str] = []
 	initial_setup_complete = False
 	# Handles explicitly released via UnhookClient — skip in continuous detection
 	released_handles: set[int] = set()
@@ -2124,7 +2125,7 @@ async def main():
 			_hooking_in_progress.discard(h)
 
 		hooked = []
-		managed_accounts = set(launched_account_map.values())
+		managed_accounts = set(launched_account_map.values()).union(launching_accounts)
 		for c in walker.clients:
 			nick = launched_account_map.get(c.window_handle)
 			hooked.append({'title': c.title, 'handle': c.window_handle, 'account_nick': nick})
@@ -2138,7 +2139,13 @@ async def main():
 		# Unmanaged = running wizard handles not currently managed
 		managed = set(walker._managed_handles)
 		unmanaged = sorted(all_handles - managed)
-		return {'hooked': hooked, 'unmanaged': unmanaged, 'managed_accounts': sorted(managed_accounts), 'hooking': sorted(_hooking_in_progress)}
+		return {
+			'hooked': hooked,
+			'unmanaged': unmanaged,
+			'managed_accounts': sorted(managed_accounts),
+			'hooking': sorted(_hooking_in_progress),
+			'launching': launching_accounts.copy(),
+		}
 
 	def _send_hooked_clients_update():
 		gui_send_queue.put(deimosgui.GUICommand(
@@ -3341,20 +3348,29 @@ async def main():
 									if vault_nick:
 										already_managed.add(vault_nick)
 							nicknames = [n for n in nicknames if n not in already_managed]
+							gui_send_queue.put(deimosgui.GUICommand(deimosgui.GUICommandType.ClearLaunchCheckboxes))
 							if not nicknames:
 								logger.info("All selected accounts are already launched and hooked.")
-							else:
-								logger.info(f"Launching {len(nicknames)} instance(s)...")
-							# Clear any released handles so newly launched clients get auto-hooked
+								continue
+							logger.info(f"Launching {len(nicknames)} instance(s)...")
+							launching_accounts.extend(nicknames)
 							released_handles.clear()
-							gui_send_queue.put(deimosgui.GUICommand(deimosgui.GUICommandType.ClearLaunchCheckboxes))
+							_send_hooked_clients_update()
 							try:
 								results = await asyncio.to_thread(wizlaunch.launch_instances, nicknames, game_path)
-								for nickname, handle in results.items():
-									launched_account_map[handle] = nickname
-									logger.info(f"Launched and logged in '{nickname}'.")
+								for nickname in nicknames:
+									handle = results.get(nickname)
+									if handle is not None:
+										launched_account_map[handle] = nickname
+										logger.info(f"Launched and logged in '{nickname}'.")
+								missing_accounts = [nickname for nickname in nicknames if nickname not in results]
+								if missing_accounts:
+									logger.warning(f"Launcher returned no window for: {', '.join(missing_accounts)}.")
 							except Exception as e:
 								logger.error(f"Error launching instances: {e}")
+							finally:
+								launching_accounts.clear()
+								_send_hooked_clients_update()
 
 
 						case deimosgui.GUICommandType.ReorderAccounts:

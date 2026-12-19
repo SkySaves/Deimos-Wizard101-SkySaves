@@ -246,7 +246,7 @@ def build_launcher_tab(ctx):
 
         return row
 
-    def _build_hooking_client_widget(handle: int, nick: str = None):
+    def _build_progress_client_widget(handle: int | None, nick: str | None, status: str):
         row = QWidget(hooked_clients_list)
         row.setStyleSheet("background: transparent;")
         row_layout = QHBoxLayout(row)
@@ -256,9 +256,13 @@ def build_launcher_tab(ctx):
         display = nick if nick else f"Wizard101 ({handle})"
         lbl = QLabel(display)
         lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        lbl.setStyleSheet("color: rgba(255,255,255,120);" if ctx.theme in ('black', 'dark') else "color: rgba(0,0,0,120);")
+        dim_style = "color: rgba(255,255,255,120);" if ctx.theme in ('black', 'dark') else "color: rgba(0,0,0,120);"
+        lbl.setStyleSheet(dim_style)
         row_layout.addWidget(lbl, 1)
 
+        status_label = QLabel(tl(status))
+        status_label.setStyleSheet(dim_style + " padding-right: 4px;")
+        row_layout.addWidget(status_label)
         row_layout.addWidget(spinning_loader_widget(ctx))
 
         return row
@@ -277,7 +281,7 @@ def build_launcher_tab(ctx):
             h = info['handle']
             if h in hooking_backend:
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                row_widget = _build_hooking_client_widget(h, info.get('account_nick'))
+                row_widget = _build_progress_client_widget(h, info.get('account_nick'), 'status_hooking')
             else:
                 item.setData(Qt.ItemDataRole.UserRole, h)
                 row_widget = _build_hooked_client_widget(info)
@@ -289,9 +293,17 @@ def build_launcher_tab(ctx):
                 item = QListWidgetItem()
                 item.setSizeHint(QSize(0, 28))
                 item.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                row_widget = _build_hooking_client_widget(h)
+                row_widget = _build_progress_client_widget(h, None, 'status_hooking')
                 hooked_clients_list.addItem(item)
                 hooked_clients_list.setItemWidget(item, row_widget)
+
+        for nickname in _last_hooked_data.get('launching', []):
+            item = QListWidgetItem()
+            item.setSizeHint(QSize(0, 28))
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            row_widget = _build_progress_client_widget(None, nickname, 'status_launching')
+            hooked_clients_list.addItem(item)
+            hooked_clients_list.setItemWidget(item, row_widget)
 
         remaining = [h for h in unmanaged if h not in _hooking_handles]
 
